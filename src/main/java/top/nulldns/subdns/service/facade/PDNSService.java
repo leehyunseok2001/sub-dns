@@ -51,6 +51,7 @@ public class PDNSService {
     private static final String LOCK_KEY_PREFIX = "pdns:";
 
     private RestClient restClient;
+
     @Getter
     private volatile Set<PDNSDto.ZoneName> cachedZoneNames = Set.of();
 
@@ -154,6 +155,10 @@ public class PDNSService {
                 if (isNewDomain && !isValidLabel(subDomain, isAdmin)) {
                     throw new IllegalArgumentException("옳바르지 않은 서브 도메인");
                 }
+                // 존 검증
+                if (!this.isAllowZone(zone)) {
+                    throw new IllegalArgumentException("옳바르지 않은 존");
+                }
 
                 // 날짜 설정
                 LocalDate expiryDate;
@@ -180,8 +185,10 @@ public class PDNSService {
                 // Entity 등록 or 상태 수정
                 // 동일 타입 업데이트 아니면 다 새로 생성임
                 HaveSubDomain haveSubDomain;
+                String previousContent = null;
                 if (isContentUpdate) {
                     haveSubDomain = haveSubDomainService.getHaveSubDomainByDetailInfo(member, fullDomain, type);
+                    previousContent = haveSubDomain.getContent();
                     haveSubDomainService.updateContentAndSetPending(haveSubDomain, content);
                 } else {
                     haveSubDomain = haveSubDomainService.newHaveSubDomain(member, fullDomain, type, content, expiryDate); // 여기서 ADD_PENDING 으로 설정함
@@ -190,10 +197,19 @@ public class PDNSService {
                 // PDNS 반영
                 List<HaveSubDomain> successSubDomains = this.actionSubRecordsInPDNS(List.of(haveSubDomain), Action.REPLACE);
 
-                // db 상태 수정
-                if (!successSubDomains.isEmpty()) {
-                    haveSubDomainService.setStatusActivity(haveSubDomain);
+                // 반영 실패 시: DB 롤백 후 예외 던져서 브라우저에 실패 알림
+                if (successSubDomains.isEmpty()) {
+                    if (isContentUpdate) {
+                        haveSubDomainService.updateContentAndSetPending(haveSubDomain, previousContent);
+                        haveSubDomainService.setStatusActivity(haveSubDomain);
+                    } else {
+                        haveSubDomainService.deleteSubDomains(List.of(haveSubDomain));
+                    }
+                    throw new RuntimeException("PowerDNS 레코드 반영에 실패했습니다.");
                 }
+
+                // 성공한 경우에만 ACTIVE로 전환
+                haveSubDomainService.setStatusActivity(haveSubDomain);
             } finally {
                 lockService.unlock(domainLockKey, domainLockValue);
             }
@@ -309,7 +325,12 @@ public class PDNSService {
                 .body(body)
                 .retrieve()
                 .onStatus(HttpStatusCode::isError, (req, res) -> {
-                    throw new IllegalStateException("PowerDNS API 존 생성 중 에러 발생: " + res.getStatusCode());
+                    String errorBody = "";
+                    try {
+                        errorBody = new String(res.getBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+                    } catch (Exception ignored) {}
+                    log.error("PowerDNS API 존 생성 실패 [상태: {}]: {}", res.getStatusCode(), errorBody);
+                    throw new IllegalStateException("PowerDNS API 존 생성 중 에러 발생: " + res.getStatusCode() + " - " + errorBody);
                 })
                 .toBodilessEntity();
         
@@ -399,7 +420,14 @@ public class PDNSService {
                         log.warn("{} 구역의 {} 데이터는 이미 삭제되었지만 요청이 들어옴", zone, rrsets.toString());
                         return;
                     }
-                    throw new IllegalStateException("PowerDNS API 통신 중 에러 발생");
+
+                    String errorBody = "";
+                    try {
+                        errorBody = new String(res.getBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+                    } catch (Exception ignored) {}
+
+                    log.error("PowerDNS API 통신 에러 [상태: {}]: {}", res.getStatusCode(), errorBody);
+                    throw new IllegalStateException("PowerDNS API 통신 중 에러 발생: " + res.getStatusCode() + " - " + errorBody);
                 })
                 .body(Void.class);
     }
@@ -411,14 +439,7 @@ public class PDNSService {
      * @return String   수정된 content 값
      */
     private String modifyContentByType(String type, String content) {
-        if (type.equals("TXT")) {
-            if (content.charAt(0) != '"') content = "\"" + content;
-            if (content.charAt(content.length() - 1) != '"') content = content + "\"";
-        } else if (type.equals("CNAME")) {
-            if (content.charAt(content.length() - 1) != '.') content = content + ".";
-        }
-
-        return content;
+        return PDNSRecordValidator.formatContentByType(type, content);
     }
 
     /**
@@ -436,7 +457,7 @@ public class PDNSService {
             return false;
         }
 
-        return PDNSRecordValidator.validate(type, content, zone, isAdmin);
+        return PDNSRecordValidator.validate(type, content, isAdmin);
     }
 
     /**
@@ -568,8 +589,26 @@ public class PDNSService {
         restClient.put().uri("/zones/{zone}./notify", zone)
                 .retrieve()
                 .onStatus(HttpStatusCode::isError, (req, res) -> {
-                    log.error("{} 구역 NOTIFY 전송 실패: {}", zone, res.getStatusCode());
+                    String errorBody = "";
+                    try {
+                        errorBody = new String(res.getBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+                    } catch (Exception ignored) {}
+                    log.error("{} 구역 NOTIFY 전송 실패 [상태: {}]: {}", zone, res.getStatusCode(), errorBody);
                 })
                 .toBodilessEntity();
+    }
+
+    private boolean isAllowZone(String zone) {
+        if (zone == null || zone.isEmpty()) {
+            return false;
+        }
+
+        for (PDNSDto.ZoneName z : this.cachedZoneNames) {
+            if (z.getName().equalsIgnoreCase(zone)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

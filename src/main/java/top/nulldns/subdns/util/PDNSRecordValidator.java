@@ -24,12 +24,14 @@ public class PDNSRecordValidator {
     );
     private static final Set<String> EXACT_BLOCK_WORDS = Set.of(
             // 기본 서비스
-            "www", "api", "dns", "ns", "ns1", "ns2", "ns3", "ns4",
-            "mx", "mail", "email", "smtp", "imap", "pop", "ftp", "sftp", "ssh",
+            "www", "api", "dns", "dns1", "dns2", "dns3", "dns4",
+            "ns", "ns1", "ns2", "ns3", "ns4", "ns-1", "ns-2", "ns-3", "ns-4",
+            "nameserver", "nameserver1", "nameserver2",
+            "mx", "mail", "email", "webmail", "smtp", "imap", "pop", "ftp", "sftp", "ssh",
             "dev", "stg", "prod", "test", "demo",
 
             // 보안 및 인증 (중요)
-            "_acme-challenge", "_domainconnect", "ssl", "cert", ".well-known",
+            "_acme-challenge", "_domainconnect", "ssl", "cert", ".well-known", "mta-sts", "dmarc", "domainkey",
             "auth", "login", "signin", "signup", "register", "password", "security", "verify",
 
             // 피싱 방지
@@ -39,7 +41,7 @@ public class PDNSRecordValidator {
             // 인프라 및 네트워크
             "db", "sql", "server", "client", "cloud", "network", "vpn", "internal",
             "gateway", "proxy", "monitor", "status", "update", "cdn", "static", "media",
-            "wpad", "autodiscover", "isatap", "local", "localhost", "host",
+            "wpad", "autodiscover", "autoconfig", "isatap", "local", "localhost", "host",
 
             // 플랫폼 및 기업
             "dashboard", "config", "manage", "m", "mobile", "app", "site",
@@ -86,7 +88,7 @@ public class PDNSRecordValidator {
     }
 
 
-    public static boolean validate(String type, String content, String zone, boolean isAdmin) {
+    public static boolean validate(String type, String content, boolean isAdmin) {
         if (type == null) return false;
         type = type.toUpperCase();
 
@@ -124,10 +126,12 @@ public class PDNSRecordValidator {
     }
 
     public static boolean isValidDomainName(String content) {
-        if (content.length() > 253) return false;
+        if (content == null || content.length() > 253) return false;
+
+        String lowerContent = content.toLowerCase();
 
         for (String domain : BLOCKED_CNAME_TARGETS) {
-            if (content.contains(domain)) return false;
+            if (lowerContent.contains(domain)) return false;
         }
 
         return DOMAIN_PATTERN.matcher(content).matches();
@@ -135,6 +139,44 @@ public class PDNSRecordValidator {
 
     public static boolean isValidTxt(String txt) {
         return txt.length() <= 255;
+    }
+
+    /**
+     * 타입에 따른 content 정규화 및 포맷팅
+     * @param type    A, CNAME, TXT 등
+     * @param content 레코드 값
+     * @return String 포맷팅된 레코드 값
+     */
+    public static String formatContentByType(String type, String content) {
+        if (content == null || content.isBlank() || type == null) {
+            return content;
+        }
+
+        type = type.toUpperCase().trim();
+
+        if (type.equals("TXT")) {
+            content = content.trim();
+
+            // 외곽에 중첩된 큰따옴표(")나 작은따옴표(')를 알맹이만 남을 때까지 반복해서 제거
+            while ((content.startsWith("\"") && content.endsWith("\"")) ||
+                   (content.startsWith("'") && content.endsWith("'"))) {
+                if (content.length() < 2) break;
+                content = content.substring(1, content.length() - 1).trim();
+            }
+
+            // 내용물 내부에 포함된 큰따옴표는 이스케이프(\") 처리 (이미 이스케이프된 \" 제외)
+            String escaped = content.replaceAll("(?<!\\\\)\"", "\\\\\"");
+
+            return "\"" + escaped + "\"";
+
+        } else if (type.equals("CNAME")) {
+            content = content.trim();
+            if (!content.endsWith(".")) {
+                content = content + ".";
+            }
+        }
+
+        return content;
     }
 
 }
