@@ -177,9 +177,14 @@ public class PDNSService {
                     expiryDate = haveSubDomainService.getExpiryDate(member, fullDomain);
                 }
 
-                // CNAME 레코드는 단독으로만 존재 가능 -> 기존 도메인 지우기
+                // CNAME 레코드는 단독으로만 존재 가능 -> 기존 레코드 백업 후 지우기
+                List<HaveSubDomain> backupRecords = null;
                 if (coexistCNAMEAndOtherType) {
-                    this.deleteSubRecords(haveSubDomainService.getMemberSubDomainsByFullDomain(member, fullDomain));
+                    List<HaveSubDomain> existingRecords = haveSubDomainService.getMemberSubDomainsByFullDomain(member, fullDomain);
+                    if (!existingRecords.isEmpty()) {
+                        backupRecords = new ArrayList<>(existingRecords);
+                        this.deleteSubRecords(existingRecords);
+                    }
                 }
 
                 // Entity 등록 or 상태 수정
@@ -204,6 +209,10 @@ public class PDNSService {
                         haveSubDomainService.setStatusActivity(haveSubDomain);
                     } else {
                         haveSubDomainService.deleteSubDomains(List.of(haveSubDomain));
+                        // CNAME 공존 충돌로 삭제되었던 기존 레코드 복원
+                        if (backupRecords != null && !backupRecords.isEmpty()) {
+                            this.restoreBackupRecords(member, fullDomain, backupRecords);
+                        }
                     }
                     throw new RuntimeException("PowerDNS 레코드 반영에 실패했습니다.");
                 }
@@ -610,5 +619,29 @@ public class PDNSService {
         }
 
         return false;
+    }
+
+    /**
+     * CNAME 충돌 등으로 사전에 삭제되었던 기존 레코드들을 DB 및 PowerDNS에 원상 복구하는 메서드
+     */
+    private void restoreBackupRecords(Member member, String fullDomain, List<HaveSubDomain> backupRecords) {
+        List<HaveSubDomain> restoredList = new ArrayList<>();
+        for (HaveSubDomain backup : backupRecords) {
+            HaveSubDomain restored = haveSubDomainService.newHaveSubDomain(
+                    member,
+                    fullDomain,
+                    backup.getRecordType(),
+                    backup.getContent(),
+                    backup.getExpiryDate()
+            );
+            restoredList.add(restored);
+        }
+
+        // PowerDNS에 기존 레코드 재반영 (REPLACE)
+        List<HaveSubDomain> restoredSuccess = this.actionSubRecordsInPDNS(restoredList, Action.REPLACE);
+        if (!restoredSuccess.isEmpty()) {
+            haveSubDomainService.setStatusActivity(restoredSuccess);
+            log.info("CNAME 등록 실패로 인한 기존 레코드 {}개 복원 완료: {}", restoredSuccess.size(), fullDomain);
+        }
     }
 }
