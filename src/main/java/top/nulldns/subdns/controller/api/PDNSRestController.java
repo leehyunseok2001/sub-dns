@@ -131,6 +131,9 @@ public class PDNSRestController {
 
     @GetMapping("/available-domains/{subDomain}")
     public ResponseEntity<PDNSDto.CanAddSubDomainZones> availableDomains(@PathVariable String subDomain, HttpSession session) {
+        if (subDomain != null) {
+            subDomain = subDomain.toLowerCase().trim();
+        }
         boolean isAdmin = checkAdminService.isAdmin((Long) session.getAttribute("memberId"));
 
         boolean isAllowDomain = isAdmin ? PDNSRecordValidator.isValidLabelAdmin(subDomain)

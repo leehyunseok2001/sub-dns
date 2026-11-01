@@ -677,3 +677,59 @@ p.msg {
 #signupBtn:disabled { opacity: 0.5; cursor: not-allowed; }
 .btn-danger { background-color: var(--danger); color: white; border: none; border-radius: 8px; padding: 6px 14px; font-weight: 600; }
 
+/* 푸터 하단 메타 정보 및 약관 링크 */
+.footer-meta {
+  margin-top: 1.5rem;
+  padding-top: 1.2rem;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  font-size: 0.85rem;
+  color: var(--text-sub);
+}
+
+.footer-links {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.footer-links a {
+  color: var(--text-sub);
+  text-decoration: none;
+  transition: color 0.2s ease;
+}
+
+.footer-links a:hover {
+  color: var(--primary);
+  text-decoration: underline;
+}
+
+.footer-divider {
+  color: #ccc;
+  font-size: 0.8rem;
+  user-select: none;
+}
+
+.footer-contact {
+  color: var(--text-sub);
+}
+
+.footer-contact a {
+  color: var(--primary);
+  font-weight: 500;
+  text-decoration: none;
+  transition: color 0.2s ease;
+}
+
+.footer-contact a:hover {
+  text-decoration: underline;
+}
+
+.footer-copyright {
+  font-size: 0.8rem;
+  color: #999;
+}
+

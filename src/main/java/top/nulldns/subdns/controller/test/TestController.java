@@ -66,7 +66,8 @@ public class TestController {
             "도메인 삭제 기능 테스트",
             "레코드 타입 변경 및 왕복(Round-trip) 테스트",
             "스케줄러(Scheduler) 기능 통합 테스트",
-            "CNAME 단독 존재 보장 테스트",
+            "CNAME 단독 존재 보장 테스트 (정상 등록 시 기존 레코드 정리)",
+            "CNAME 등록 실패 시 기존 레코드 원복(복원) 테스트",
             "사용자 및 데이터 완전 삭제 (회원 탈퇴)"
         };
         for (int i = 0; i < stepNames.length; i++) {
@@ -394,9 +395,59 @@ public class TestController {
                 }
             }
 
-            // 8. 회원 탈퇴
+            // 8. CNAME 등록 실패 시 기존 레코드 원복(복원) 테스트
             if (runAll || steps.contains(8)) {
-                appendHeader(resultBuilder, "8. 사용자 및 데이터 완전 삭제 (회원 탈퇴)");
+                appendHeader(resultBuilder, "8. CNAME 등록 실패 시 기존 레코드 원복(복원) 테스트");
+                String rollbackSub = "rollback-" + generateRandomString(4);
+                String rollbackFull = rollbackSub + "." + TEST_ZONE;
+                Long adminMemberId = (Long) session.getAttribute("memberId");
+                Member adminMember = memberService.getMemberById(adminMemberId);
+
+                try {
+                    // 1) 기준 A 레코드 최초 등록
+                    pdnsService.addRecord(rollbackSub, TEST_ZONE, "A", "1.2.3.4", adminMemberId);
+                    appendResult(resultBuilder, true, "기준 A 레코드 최초 추가 성공 (1.2.3.4)");
+
+                    // 2) 고의로 실패하는 CNAME 등록 시도 (PowerDNS가 RFC 1035 라벨 길이 63자 초과로 100% 거부하는 타겟 주소)
+                    boolean exceptionThrown = false;
+                    try {
+                        String invalidCnameTarget = "label-that-is-way-too-long-and-exceeds-the-dns-rfc-limit-of-sixty-three-characters.nulldns.top";
+                        pdnsService.addRecord(rollbackSub, TEST_ZONE, "CNAME", invalidCnameTarget, adminMemberId);
+                    } catch (Exception e) {
+                        exceptionThrown = true;
+                        appendResult(resultBuilder, true, "예상대로 PowerDNS 반영 실패 예외 감지: " + e.getMessage());
+                    }
+
+                    if (!exceptionThrown) {
+                        appendResult(resultBuilder, false, "실패 테스트였으나 예외가 발생하지 않음 (버그 의심)");
+                    }
+
+                    // 3) 핵심 검증: 기존 A 레코드가 DB에 ACTIVE 상태로 진짜 복원되었는가?
+                    top.nulldns.subdns.dao.HaveSubDomain restoredA = haveSubDomainRepository.findByMemberAndFullDomainAndRecordType(adminMember, rollbackFull, "A");
+                    top.nulldns.subdns.dao.HaveSubDomain failedCname = haveSubDomainRepository.findByMemberAndFullDomainAndRecordType(adminMember, rollbackFull, "CNAME");
+
+                    boolean aRestored = (restoredA != null && restoredA.getDomainStatus() == top.nulldns.subdns.config.finalconfig.Status.ACTIVE && "1.2.3.4".equals(restoredA.getContent()));
+                    boolean cnameRemoved = (failedCname == null);
+
+                    if (aRestored && cnameRemoved) {
+                        appendResult(resultBuilder, true, "★ 기존 A 레코드(1.2.3.4) 원복 복원 및 실패 CNAME 제거 확인 성공!");
+                    } else {
+                        appendResult(resultBuilder, false, "복원 실패 (A 복원 상태: " + aRestored + ", CNAME 제거 상태: " + cnameRemoved + ")");
+                    }
+
+                    // 4) 테스트 도메인 정리
+                    try {
+                        pdnsService.deleteSubRecord(adminMember, rollbackSub, TEST_ZONE);
+                        appendResult(resultBuilder, true, "테스트 도메인 정리 완료");
+                    } catch (Exception ignored) {}
+                } catch (Exception e) {
+                    appendResult(resultBuilder, false, "테스트 실행 중 예기치 못한 에러: " + e.toString());
+                }
+            }
+
+            // 9. 회원 탈퇴
+            if (runAll || steps.contains(9)) {
+                appendHeader(resultBuilder, "9. 사용자 및 데이터 완전 삭제 (회원 탈퇴)");
                 if (testMemberId != null) {
                     authService.deleteUserAndData(testMemberId);
                     try {
