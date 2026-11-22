@@ -6,13 +6,13 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import top.nulldns.subdns.dao.HaveSubDomain;
-import top.nulldns.subdns.dao.Member;
+import top.nulldns.subdns.entity.HaveSubDomain;
+import top.nulldns.subdns.entity.User;
 import top.nulldns.subdns.dto.AdminDomainDto;
-import top.nulldns.subdns.dto.AdminMemberDto;
+import top.nulldns.subdns.dto.AdminUserDto;
 import top.nulldns.subdns.repository.HaveSubDomainRepository;
 import top.nulldns.subdns.service.domain.HaveSubDomainService;
-import top.nulldns.subdns.service.domain.MemberService;
+import top.nulldns.subdns.service.domain.UserService;
 
 import java.time.LocalDate;
 import java.util.*;
@@ -23,7 +23,7 @@ import java.util.*;
 @Transactional(readOnly = true)
 public class AdminService {
     private final HaveSubDomainService haveSubDomainService;
-    private final MemberService memberService;
+    private final UserService userService;
     private final PDNSService pdnsService;
     private final HaveSubDomainRepository haveSubDomainRepository;
     private final top.nulldns.subdns.service.infra.LockService lockService;
@@ -31,8 +31,8 @@ public class AdminService {
     // --- 통계 ---
     public Map<String, Object> getStatistics() {
         Map<String, Object> stats = new HashMap<>();
-        stats.put("totalUsers", memberService.getTotalCount());
-        stats.put("bannedUsers", memberService.getBannedCount());
+        stats.put("totalUsers", userService.getTotalCount());
+        stats.put("bannedUsers", userService.getBannedCount());
         stats.put("totalDomains", haveSubDomainService.getTotalDomainCount());
         stats.put("zones", pdnsService.getCachedZoneNames().size());
         
@@ -47,34 +47,31 @@ public class AdminService {
     }
 
     // --- 유저 관리 ---
-    public List<AdminMemberDto> searchMembers(String query) {
-        List<Member> members;
-        if (query == null || query.isBlank()) {
-            members = memberService.getAllMembers();
-        } else {
-            members = memberService.searchMembers(query);
-        }
+    public List<AdminUserDto> searchUsers(String query) {
+        List<User> users = (query == null || query.isBlank()) ? userService.getAllUsers() : userService.searchUsers(query);
 
-        return members.stream()
-                .map(m -> new AdminMemberDto(
-                        m.getId(),
-                        m.getProvider(),
-                        m.getProviderId(),
-                        m.getMaxRecords(),
-                        m.isBanned(),
-                        m.getStatus()
+        return users.stream()
+                .map(u -> new AdminUserDto(
+                        u.getId(),
+                        u.getProvider(),
+                        u.getProviderId(),
+                        u.getMaxDomains(),
+                        u.isBanned(),
+                        u.getStatus(),
+                        u.getCreatedAt(),
+                        u.getUpdatedAt()
                 ))
                 .toList();
     }
 
     @Transactional
-    public void setMemberBanned(Long memberId, boolean banned) {
-        memberService.setBanned(memberId, banned);
+    public void setUserBanned(Long userId, boolean banned) {
+        userService.setBanned(userId, banned);
     }
 
     @Transactional
-    public void updateMemberMaxRecords(Long memberId, int maxRecords) {
-        memberService.updateMaxRecords(memberId, maxRecords);
+    public void updateUserMaxDomains(Long userId, int maxDomains) {
+        userService.updateMaxDomains(userId, maxDomains);
     }
 
     // --- 도메인 관리 ---
@@ -88,8 +85,8 @@ public class AdminService {
 
         return domains.map(d -> new AdminDomainDto(
                 d.getId(),
-                d.getMember().getId(),
-                d.getMember().getProviderId(),
+                d.getUser().getId(),
+                d.getUser().getProviderId(),
                 d.getFullDomain(),
                 d.getRecordType(),
                 d.getContent(),
@@ -98,12 +95,12 @@ public class AdminService {
         ));
     }
 
-    public List<AdminDomainDto> getDomainsByMember(Long memberId) {
-        return haveSubDomainRepository.findByMemberId(memberId).stream()
+    public List<AdminDomainDto> getDomainsByUser(Long userId) {
+        return haveSubDomainRepository.findByUserId(userId).stream()
                 .map(d -> new AdminDomainDto(
                         d.getId(),
-                        d.getMember().getId(),
-                        d.getMember().getProviderId(),
+                        d.getUser().getId(),
+                        d.getUser().getProviderId(),
                         d.getFullDomain(),
                         d.getRecordType(),
                         d.getContent(),
@@ -120,7 +117,7 @@ public class AdminService {
         
         haveSubDomainRepository.save(HaveSubDomain.builder()
                 .id(domain.getId())
-                .member(domain.getMember())
+                .user(domain.getUser())
                 .fullDomain(domain.getFullDomain())
                 .recordType(domain.getRecordType())
                 .content(domain.getContent())
@@ -140,8 +137,8 @@ public class AdminService {
         return domains.stream()
                 .map(d -> new AdminDomainDto(
                         d.getId(),
-                        d.getMember().getId(),
-                        d.getMember().getProviderId(),
+                        d.getUser().getId(),
+                        d.getUser().getProviderId(),
                         d.getFullDomain(),
                         d.getRecordType(),
                         d.getContent(),
@@ -152,11 +149,11 @@ public class AdminService {
     }
 
     @Transactional
-    public void transferDomainOwnership(String fullDomain, Long newMemberId) {
+    public void transferDomainOwnership(String fullDomain, Long newUserId) {
         String lockKey = "pdns:" + fullDomain;
         String lockValue = lockService.lock(lockKey);
         try {
-            Member newOwner = memberService.getMemberById(newMemberId);
+            User newOwner = userService.getUserById(newUserId);
             haveSubDomainService.transferOwnership(fullDomain, newOwner);
         } finally {
             lockService.unlock(lockKey, lockValue);
@@ -168,11 +165,7 @@ public class AdminService {
         String lockKey = "pdns:" + fullDomain;
         String lockValue = lockService.lock(lockKey);
         try {
-            List<HaveSubDomain> subDomains = haveSubDomainService.getSubDomainDTOs(fullDomain).stream()
-                    .map(dto -> haveSubDomainService.getHaveSubDomainByDetailInfo(null, fullDomain, dto.type())) // member 무시하고 찾기 위해 repository 수정 필요할 수도 있음
-                    .toList();
-            // 실제로는 findByFullDomain 사용
-            List<HaveSubDomain> targets = haveSubDomainService.getMemberSubDomainsByFullDomain(null, fullDomain);
+            List<HaveSubDomain> targets = haveSubDomainService.getUserSubDomainsByFullDomain(null, fullDomain);
             pdnsService.deleteSubRecords(targets);
         } finally {
             lockService.unlock(lockKey, lockValue);

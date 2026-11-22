@@ -13,15 +13,15 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
-import top.nulldns.subdns.dao.Member;
+import top.nulldns.subdns.entity.User;
 import top.nulldns.subdns.dto.HaveDomainsDto;
 import top.nulldns.subdns.dto.PDNSDto;
-import top.nulldns.subdns.dao.HaveSubDomain;
+import top.nulldns.subdns.entity.HaveSubDomain;
 import top.nulldns.subdns.dto.SubDomainDto;
 import top.nulldns.subdns.service.domain.CheckAdminService;
 import top.nulldns.subdns.service.domain.HaveSubDomainService;
 import top.nulldns.subdns.service.facade.PDNSService;
-import top.nulldns.subdns.service.domain.MemberService;
+import top.nulldns.subdns.service.domain.UserService;
 import top.nulldns.subdns.util.PDNSRecordValidator;
 
 import java.util.ArrayList;
@@ -37,11 +37,11 @@ import java.util.Set;
 public class PDNSRestController {
     private final PDNSService pdnsService;
     private final HaveSubDomainService haveSubDomainService;
-    private final MemberService memberService;
+    private final UserService userService;
     private final CheckAdminService checkAdminService;
 
     private boolean isLoggedIn(HttpSession session) {
-        return session.getAttribute("memberId") != null && session.getAttribute("id") != null;
+        return session.getAttribute("userId") != null && session.getAttribute("id") != null;
     }
 
     @PatchMapping("/update-record/{subDomain}/{zone}")
@@ -50,10 +50,10 @@ public class PDNSRestController {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build(); // 로그인 필요
         }
 
-        Long memberId = (Long) session.getAttribute("memberId");
+        Long userId = (Long) session.getAttribute("userId");
 
         // throw new ResponseStatusException(STATUS, "MSG") 로 예외 넘어옴 - 로그 남길필요 없다고 판단하여 CATCH 안함
-        haveSubDomainService.renewDate(memberService.getMemberById(memberId), subDomain, zone);
+        haveSubDomainService.renewDate(userService.getUserById(userId), subDomain, zone);
 
         return ResponseEntity.ok().build();
     }
@@ -64,11 +64,11 @@ public class PDNSRestController {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
 
-        Long memberId = (Long) session.getAttribute("memberId");
-        Member member = memberService.getMemberById(memberId);
+        Long userId = (Long) session.getAttribute("userId");
+        User user = userService.getUserById(userId);
 
         try {
-            pdnsService.deleteSubRecord(member, subDomain, zone);
+            pdnsService.deleteSubRecord(user, subDomain, zone);
         } catch (NoSuchElementException e) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         } catch (Exception e) {
@@ -85,10 +85,10 @@ public class PDNSRestController {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
 
-        Long id = (Long) session.getAttribute("memberId");
+        Long userId = (Long) session.getAttribute("userId");
         List<HaveDomainsDto> haveDomains = new ArrayList<>();
 
-        List<HaveSubDomain> haveSubDomainList = haveSubDomainService.getDistinctSubDomainsByMemberId(id);
+        List<HaveSubDomain> haveSubDomainList = haveSubDomainService.getDistinctSubDomainsByUserId(userId);
         if (haveSubDomainList.isEmpty()) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND).build();
         }
@@ -113,10 +113,10 @@ public class PDNSRestController {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
 
-        Long memberId = (Long) session.getAttribute("memberId");
-        Member member = memberService.getMemberById(memberId);
+        Long userId = (Long) session.getAttribute("userId");
+        User user = userService.getUserById(userId);
 
-        boolean isDomainOwner = haveSubDomainService.isOwnerOfDomain(member, fullDomain);
+        boolean isDomainOwner = haveSubDomainService.isOwnerOfDomain(user, fullDomain);
         if (!isDomainOwner) {
             if (haveSubDomainService.canAddSubDomain(fullDomain)) {
                 return ResponseEntity.ok(Collections.emptyList());
@@ -134,7 +134,7 @@ public class PDNSRestController {
         if (subDomain != null) {
             subDomain = subDomain.toLowerCase().trim();
         }
-        boolean isAdmin = checkAdminService.isAdmin((Long) session.getAttribute("memberId"));
+        boolean isAdmin = checkAdminService.isAdmin((Long) session.getAttribute("userId"));
 
         boolean isAllowDomain = isAdmin ? PDNSRecordValidator.isValidLabelAdmin(subDomain)
                                         : PDNSRecordValidator.isValidLabel(subDomain);
@@ -168,10 +168,10 @@ public class PDNSRestController {
         if (!isLoggedIn(session)) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
-        Long memberId = (Long) session.getAttribute("memberId");
+        Long userId = (Long) session.getAttribute("userId");
 
         try {
-            pdnsService.addRecord(request.getSubDomain(), request.getZone(), request.getType(), request.getContent(), memberId);
+            pdnsService.addRecord(request.getSubDomain(), request.getZone(), request.getType(), request.getContent(), userId);
         } catch (NoSuchElementException e) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND).build();
         } catch (IllegalStateException e) {

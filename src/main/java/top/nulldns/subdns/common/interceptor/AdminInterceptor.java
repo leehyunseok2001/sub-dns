@@ -18,9 +18,9 @@ public class AdminInterceptor implements HandlerInterceptor {
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) throws Exception {
         HttpSession session = request.getSession(false);
-        Long memberId = (session != null) ? (Long) session.getAttribute("memberId") : null;
+        Long userId = (session != null) ? (Long) session.getAttribute("userId") : null;
 
-        if (memberId == null || !checkAdminService.isAdmin(memberId)) {
+        if (userId == null || !checkAdminService.isAdmin(userId)) {
             String acceptHeader = request.getHeader("Accept");
             
             // API 요청인 경우 403 Forbidden 반환

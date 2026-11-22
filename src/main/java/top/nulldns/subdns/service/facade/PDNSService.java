@@ -18,13 +18,13 @@ import top.nulldns.subdns.config.finalconfig.Action;
 import top.nulldns.subdns.config.finalconfig.Event;
 import top.nulldns.subdns.config.finalconfig.PubSubChannel;
 import top.nulldns.subdns.config.finalconfig.Status;
-import top.nulldns.subdns.dao.HaveSubDomain;
-import top.nulldns.subdns.dao.Member;
+import top.nulldns.subdns.entity.HaveSubDomain;
+import top.nulldns.subdns.entity.User;
 import top.nulldns.subdns.dto.PDNSDto;
 import top.nulldns.subdns.dto.SubDomainDto;
 import top.nulldns.subdns.service.domain.CheckAdminService;
 import top.nulldns.subdns.service.domain.HaveSubDomainService;
-import top.nulldns.subdns.service.domain.MemberService;
+import top.nulldns.subdns.service.domain.UserService;
 import top.nulldns.subdns.service.infra.InstanceIdProvider;
 import top.nulldns.subdns.service.infra.LockService;
 import top.nulldns.subdns.util.PDNSRecordValidator;
@@ -36,7 +36,7 @@ import java.util.*;
 @RequiredArgsConstructor
 @Slf4j
 public class PDNSService {
-    private final MemberService memberService;
+    private final UserService userService;
     private final HaveSubDomainService haveSubDomainService;
 
     private final RestClient.Builder restClientBuilder;
@@ -109,21 +109,21 @@ public class PDNSService {
      * @param zone      nulldns.top, example.com 등
      * @param type      A, CNAME, TXT 등
      * @param content   레코드 값
-     * @param memberId  memberId
+     * @param userId    userId
      */
-    public void addRecord(String subDomain, String zone, String type, String content, Long memberId) {
+    public void addRecord(String subDomain, String zone, String type, String content, Long userId) {
         zone = zone.toLowerCase().trim();
         subDomain = subDomain.toLowerCase().trim();
         type = type.toUpperCase().trim();
         content = this.modifyContentByType(type, content).trim();
 
-        Member member = memberService.getMemberById(memberId);
+        User user = userService.getUserById(userId);
 
         String fullDomain = this.buildFullDomain(subDomain, zone);
 
         // 1. 사용자 단위 락 획득 (사용자당 동시 요청 제어 - 최대 개수 초과 방지)
-        String memberLockKey = LOCK_KEY_PREFIX + "member:" + memberId;
-        String memberLockValue = lockService.lock(memberLockKey);
+        String userLockKey = LOCK_KEY_PREFIX + "user:" + userId;
+        String userLockValue = lockService.lock(userLockKey);
 
         try {
             // 2. 도메인 단위 락 획득 (동일 도메인에 대한 동시 요청 제어 - 하이재킹 및 데이터 불일치 방지)
@@ -133,18 +133,18 @@ public class PDNSService {
             try {
                 Set<String> existingRecordTypes = this.getAllRecordTypes(fullDomain);
 
-                boolean isAdmin         = checkAdminService.isAdmin(memberId),
+                boolean isAdmin         = checkAdminService.isAdmin(userId),
                         isNewDomain     = existingRecordTypes.isEmpty(),
                         isContentUpdate = existingRecordTypes.contains(type),
                         coexistCNAMEAndOtherType    // isTypeCNAME XOR alreadyCNAME
                                         = type.equals("CNAME") ^ existingRecordTypes.contains("CNAME");
 
                 // 도메인 소유주 체크
-                if (!isNewDomain && !haveSubDomainService.isOwnerOfDomain(member, fullDomain)) {
+                if (!isNewDomain && !haveSubDomainService.isOwnerOfDomain(user, fullDomain)) {
                     throw new SecurityException("보유 도메인이 아님에도 수정하려는 절차가 진행중임");
                 }
                 // 최대 레코드수 체크 (새로운 도메인을 추가할 때만 체크)
-                if (!isAdmin && isNewDomain && !isNotOverMaxRecords(member)) {
+                if (!isAdmin && isNewDomain && !isNotOverMaxDomains(user)) {
                     throw new IllegalStateException("최대 레코드 수 초과");
                 }
                 // 파라미터 체크 (
@@ -174,13 +174,13 @@ public class PDNSService {
                     }
                 } else {
                     // 신규 도메인은 아니고 타입만 추가
-                    expiryDate = haveSubDomainService.getExpiryDate(member, fullDomain);
+                    expiryDate = haveSubDomainService.getExpiryDate(user, fullDomain);
                 }
 
                 // CNAME 레코드는 단독으로만 존재 가능 -> 기존 레코드 백업 후 지우기
                 List<HaveSubDomain> backupRecords = null;
                 if (coexistCNAMEAndOtherType) {
-                    List<HaveSubDomain> existingRecords = haveSubDomainService.getMemberSubDomainsByFullDomain(member, fullDomain);
+                    List<HaveSubDomain> existingRecords = haveSubDomainService.getUserSubDomainsByFullDomain(user, fullDomain);
                     if (!existingRecords.isEmpty()) {
                         backupRecords = new ArrayList<>(existingRecords);
                         this.deleteSubRecords(existingRecords);
@@ -192,11 +192,11 @@ public class PDNSService {
                 HaveSubDomain haveSubDomain;
                 String previousContent = null;
                 if (isContentUpdate) {
-                    haveSubDomain = haveSubDomainService.getHaveSubDomainByDetailInfo(member, fullDomain, type);
+                    haveSubDomain = haveSubDomainService.getHaveSubDomainByDetailInfo(user, fullDomain, type);
                     previousContent = haveSubDomain.getContent();
                     haveSubDomainService.updateContentAndSetPending(haveSubDomain, content);
                 } else {
-                    haveSubDomain = haveSubDomainService.newHaveSubDomain(member, fullDomain, type, content, expiryDate); // 여기서 ADD_PENDING 으로 설정함
+                    haveSubDomain = haveSubDomainService.newHaveSubDomain(user, fullDomain, type, content, expiryDate); // 여기서 ADD_PENDING 으로 설정함
                 }
 
                 // PDNS 반영
@@ -211,7 +211,7 @@ public class PDNSService {
                         haveSubDomainService.deleteSubDomains(List.of(haveSubDomain));
                         // CNAME 공존 충돌로 삭제되었던 기존 레코드 복원
                         if (backupRecords != null && !backupRecords.isEmpty()) {
-                            this.restoreBackupRecords(member, fullDomain, backupRecords);
+                            this.restoreBackupRecords(user, fullDomain, backupRecords);
                         }
                     }
                     throw new RuntimeException("PowerDNS 레코드 반영에 실패했습니다.");
@@ -223,18 +223,18 @@ public class PDNSService {
                 lockService.unlock(domainLockKey, domainLockValue);
             }
         } finally {
-            lockService.unlock(memberLockKey, memberLockValue);
+            lockService.unlock(userLockKey, userLockValue);
         }
     }
 
-    public void deleteSubRecord(Member member, String subDomain, String zone) {
+    public void deleteSubRecord(User user, String subDomain, String zone) {
         String fullDomain = this.buildFullDomain(subDomain, zone);
 
         String key = LOCK_KEY_PREFIX + fullDomain;
         String value = lockService.lock(key);
 
         try {
-            List<HaveSubDomain> haveSubDomains = haveSubDomainService.getMemberSubDomainsByFullDomain(member, fullDomain);
+            List<HaveSubDomain> haveSubDomains = haveSubDomainService.getUserSubDomainsByFullDomain(user, fullDomain);
             if (haveSubDomains.isEmpty()) {
                 throw new NoSuchElementException("삭제하려는 도메인 보유 기록 없음");
             }
@@ -308,8 +308,8 @@ public class PDNSService {
         return deleteSuccess;
     }
 
-    public void deleteSubRecordsByMemberId(Long memberId) {
-        List<HaveSubDomain> haveSubDomains = haveSubDomainService.getMemberSubDomains(memberService.getMemberById(memberId));
+    public void deleteSubRecordsByUserId(Long userId) {
+        List<HaveSubDomain> haveSubDomains = haveSubDomainService.getUserSubDomains(userService.getUserById(userId));
         this.deleteSubRecords(haveSubDomains);
     }
 
@@ -568,14 +568,14 @@ public class PDNSService {
     }
 
     /**
-     * 멤버의 최대 레코드 수 초과 체크
-     * @param member   멤버 정보
-     * @return boolean 최대 레코드 수 초과 여부
+     * 유저의 최대 도메인 수 초과 체크
+     * @param user 유저 정보
+     * @return boolean 최대 도메인 수 초과 여부
      */
-    private boolean isNotOverMaxRecords(Member member) {
-        int currentRecords = haveSubDomainService.getOwnedDomainCount(member.getId());
+    private boolean isNotOverMaxDomains(User user) {
+        int currentRecords = haveSubDomainService.getOwnedDomainCount(user.getId());
 
-        return currentRecords < member.getMaxRecords();
+        return currentRecords < user.getMaxDomains();
     }
 
     /**
@@ -624,11 +624,11 @@ public class PDNSService {
     /**
      * CNAME 충돌 등으로 사전에 삭제되었던 기존 레코드들을 DB 및 PowerDNS에 원상 복구하는 메서드
      */
-    private void restoreBackupRecords(Member member, String fullDomain, List<HaveSubDomain> backupRecords) {
+    private void restoreBackupRecords(User user, String fullDomain, List<HaveSubDomain> backupRecords) {
         List<HaveSubDomain> restoredList = new ArrayList<>();
         for (HaveSubDomain backup : backupRecords) {
             HaveSubDomain restored = haveSubDomainService.newHaveSubDomain(
-                    member,
+                    user,
                     fullDomain,
                     backup.getRecordType(),
                     backup.getContent(),

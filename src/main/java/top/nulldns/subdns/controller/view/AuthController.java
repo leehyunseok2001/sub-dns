@@ -7,13 +7,13 @@ import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
-import top.nulldns.subdns.dao.Member;
-import top.nulldns.subdns.service.domain.MemberService;
+import top.nulldns.subdns.entity.User;
+import top.nulldns.subdns.service.domain.UserService;
 
 @Controller
 @RequiredArgsConstructor
 public class AuthController {
-    private final MemberService memberService;
+    private final UserService userService;
 
     @GetMapping("/login")
     public String login() {
@@ -25,14 +25,14 @@ public class AuthController {
         String provider = token.getAuthorizedClientRegistrationId();
         String providerId = token.getName();
 
-        Member member = memberService.findMember(provider, providerId);
+        User user = userService.findUser(provider, providerId);
 
-        if (member != null) {
-            if (member.isBanned()) {
+        if (user != null) {
+            if (user.isBanned()) {
                 return "redirect:/banned";
             }
-            session.setAttribute("id", member.getProvider() + member.getProviderId());
-            session.setAttribute("memberId", member.getId());
+            session.setAttribute("id", user.getProvider() + user.getProviderId());
+            session.setAttribute("userId", user.getId());
             return "redirect:/";
         } else {
             model.addAttribute("provider", provider);
@@ -51,17 +51,17 @@ public class AuthController {
         String providerId = token.getName();
 
         // 기존 가입 여부 재확인 (새로고침 중복 가입 방지)
-        Member member = memberService.findMember(provider, providerId);
-        if (member == null) {
-            member = memberService.signup(provider, providerId);
+        User user = userService.findUser(provider, providerId);
+        if (user == null) {
+            user = userService.signup(provider, providerId);
         }
 
-        if (member.isBanned()) {
+        if (user.isBanned()) {
             return "redirect:/banned";
         }
 
-        session.setAttribute("id", member.getProvider() + member.getProviderId());
-        session.setAttribute("memberId", member.getId());
+        session.setAttribute("id", user.getProvider() + user.getProviderId());
+        session.setAttribute("userId", user.getId());
 
         return "redirect:/";
     }

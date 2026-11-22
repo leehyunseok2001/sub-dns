@@ -6,7 +6,7 @@ import java.time.LocalDate;
 
 public record AdminDomainDto(
     Long id,
-    Long memberId,
+    Long userId,
     String providerId,
     String fullDomain,
     String recordType,

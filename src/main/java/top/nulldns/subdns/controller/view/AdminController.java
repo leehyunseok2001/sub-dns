@@ -14,14 +14,14 @@ public class AdminController {
 
     @GetMapping("/admin")
     public String adminPage(HttpSession session, Model model) {
-        Long memberId = (Long) session.getAttribute("memberId");
-        if (memberId == null || !checkAdminService.isAdmin(memberId)) {
+        Long userId = (Long) session.getAttribute("userId");
+        if (userId == null || !checkAdminService.isAdmin(userId)) {
             return "redirect:/";
         }
 
         // GlobalConfig(@ControllerAdvice)에서 staticUrl, isLoggedIn, isAdmin, userId를 자동으로 넣어주므로
-        // 여기서는 관리자 페이지 전용 데이터인 memberId만 추가하면 됩니다.
-        model.addAttribute("memberId", memberId);
+        // 여기서는 관리자 페이지 전용 데이터인 userId만 추가하면 됩니다.
+        model.addAttribute("userId", userId);
 
         return "admin";
     }

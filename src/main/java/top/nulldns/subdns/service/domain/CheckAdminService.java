@@ -8,7 +8,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import top.nulldns.subdns.config.finalconfig.Event;
 import top.nulldns.subdns.config.finalconfig.PubSubChannel;
-import top.nulldns.subdns.dao.Admin;
+import top.nulldns.subdns.entity.Admin;
 import top.nulldns.subdns.repository.AdminRepository;
 import top.nulldns.subdns.service.infra.InstanceIdProvider;
 
@@ -38,8 +38,8 @@ public class CheckAdminService {
         refreshAdmins(false);
     }
 
-    public boolean isAdmin(Long memberId) {
-        return memberId != null && adminSet.contains(memberId);
+    public boolean isAdmin(Long userId) {
+        return userId != null && adminSet.contains(userId);
     }
 
     public void refreshAdmins(boolean isSendEvent) {
@@ -50,10 +50,10 @@ public class CheckAdminService {
         for (int i = 0; i < maxRetries; i++) {
             try {
                 List<Admin> admins = adminRepository.findAll();
-    
+
                 Set<Long> newAdminSet = new HashSet<>();
                 for (Admin admin : admins) {
-                    newAdminSet.add(admin.getMember().getId());
+                    newAdminSet.add(admin.getUser().getId());
                 }
                 adminSet = Set.copyOf(newAdminSet);
                 return;

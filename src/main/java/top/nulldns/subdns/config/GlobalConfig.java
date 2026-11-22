@@ -20,7 +20,7 @@ public class GlobalConfig {
 
     @ModelAttribute("isLoggedIn")
     public boolean isLoggedIn(HttpSession session) {
-        return session.getAttribute("memberId") != null;
+        return session.getAttribute("userId") != null;
     }
 
     @ModelAttribute("userId")
@@ -30,10 +30,10 @@ public class GlobalConfig {
 
     @ModelAttribute("isAdmin")
     public boolean isAdmin(HttpSession session) {
-        Long memberId = (Long) session.getAttribute("memberId");
-        if (memberId == null) {
+        Long userId = (Long) session.getAttribute("userId");
+        if (userId == null) {
             return false;
         }
-        return checkAdminService.isAdmin(memberId);
+        return checkAdminService.isAdmin(userId);
     }
 }

@@ -6,7 +6,7 @@ import org.springframework.dao.ConcurrencyFailureException;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import top.nulldns.subdns.config.finalconfig.Status;
-import top.nulldns.subdns.dao.HaveSubDomain;
+import top.nulldns.subdns.entity.HaveSubDomain;
 import top.nulldns.subdns.service.domain.HaveSubDomainService;
 import top.nulldns.subdns.service.facade.PDNSService;
 import top.nulldns.subdns.service.infra.LockService;

@@ -2,19 +2,19 @@ package top.nulldns.subdns.service.facade;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
-import top.nulldns.subdns.dao.Member;
-import top.nulldns.subdns.service.domain.MemberService;
+import top.nulldns.subdns.entity.User;
+import top.nulldns.subdns.service.domain.UserService;
 
 @Service
 @RequiredArgsConstructor
 public class AuthService {
     private final PDNSService pdnsService;
-    private final MemberService memberService;
+    private final UserService userService;
 
-    public void deleteUserAndData(Long memberId) {
-        Member member = memberService.getMemberById(memberId);
-        memberService.deletePending(member);
-        pdnsService.deleteSubRecordsByMemberId(memberId);
-        memberService.delete(member);
+    public void deleteUserAndData(Long userId) {
+        User user = userService.getUserById(userId);
+        userService.deletePending(user);
+        pdnsService.deleteSubRecordsByUserId(userId);
+        userService.delete(user);
     }
 }

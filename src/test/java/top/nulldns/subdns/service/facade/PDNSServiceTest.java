@@ -15,13 +15,13 @@ import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 import top.nulldns.subdns.config.PdnsProperties;
-import top.nulldns.subdns.dao.HaveSubDomain;
-import top.nulldns.subdns.dao.Member;
+import top.nulldns.subdns.entity.HaveSubDomain;
+import top.nulldns.subdns.entity.User;
 import top.nulldns.subdns.dto.PDNSDto;
 import top.nulldns.subdns.dto.SubDomainDto;
 import top.nulldns.subdns.service.domain.CheckAdminService;
 import top.nulldns.subdns.service.domain.HaveSubDomainService;
-import top.nulldns.subdns.service.domain.MemberService;
+import top.nulldns.subdns.service.domain.UserService;
 import top.nulldns.subdns.service.infra.InstanceIdProvider;
 import top.nulldns.subdns.service.infra.LockService;
 
@@ -43,7 +43,7 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 class PDNSServiceTest {
 
     @Mock
-    private MemberService memberService;
+    private UserService userService;
     @Mock
     private HaveSubDomainService haveSubDomainService;
     @Mock
@@ -68,7 +68,7 @@ class PDNSServiceTest {
         mockServer = MockRestServiceServer.bindTo(builder).build();
 
         pdnsService = new PDNSService(
-                memberService,
+                userService,
                 haveSubDomainService,
                 builder,
                 checkAdminService,
@@ -94,37 +94,37 @@ class PDNSServiceTest {
     @DisplayName("기존 A 레코드가 있는 상태에서 CNAME 등록 시 PowerDNS 반영에 실패하면, 신규 CNAME은 삭제되고 기존 A 레코드가 원복 복원된다")
     void cnameConflictRollbackTest() {
         // given
-        Long memberId = 1L;
+        Long userId = 1L;
         String subDomain = "testsub";
         String zone = "nulldns.top";
         String fullDomain = "testsub.nulldns.top";
 
-        Member member = Member.builder().id(memberId).build();
-        given(memberService.getMemberById(memberId)).willReturn(member);
-        given(checkAdminService.isAdmin(memberId)).willReturn(false);
+        User user = User.builder().id(userId).maxDomains(10).build();
+        given(userService.getUserById(userId)).willReturn(user);
+        given(checkAdminService.isAdmin(userId)).willReturn(false);
 
         // 기존에 A 레코드가 존재함
         given(haveSubDomainService.getSubDomainDTOs(fullDomain)).willReturn(List.of(
                 new SubDomainDto(fullDomain, "A", "1.2.3.4")
         ));
-        given(haveSubDomainService.isOwnerOfDomain(member, fullDomain)).willReturn(true);
-        given(haveSubDomainService.getExpiryDate(member, fullDomain)).willReturn(LocalDate.now().plusMonths(6));
+        given(haveSubDomainService.isOwnerOfDomain(user, fullDomain)).willReturn(true);
+        given(haveSubDomainService.getExpiryDate(user, fullDomain)).willReturn(LocalDate.now().plusMonths(6));
 
         // 기존 A 레코드 엔티티
         HaveSubDomain oldRecord = HaveSubDomain.builder()
                 .id(100L)
-                .member(member)
+                .user(user)
                 .fullDomain(fullDomain)
                 .recordType("A")
                 .content("1.2.3.4")
                 .expiryDate(LocalDate.now().plusMonths(6))
                 .build();
-        given(haveSubDomainService.getMemberSubDomainsByFullDomain(member, fullDomain)).willReturn(List.of(oldRecord));
+        given(haveSubDomainService.getUserSubDomainsByFullDomain(user, fullDomain)).willReturn(List.of(oldRecord));
 
         // 신규 CNAME 엔티티
         HaveSubDomain newCname = HaveSubDomain.builder()
                 .id(200L)
-                .member(member)
+                .user(user)
                 .fullDomain(fullDomain)
                 .recordType("CNAME")
                 .content("target.example.com.")
@@ -136,7 +136,7 @@ class PDNSServiceTest {
         // 복원될 A 레코드 엔티티
         HaveSubDomain restoredRecord = HaveSubDomain.builder()
                 .id(300L)
-                .member(member)
+                .user(user)
                 .fullDomain(fullDomain)
                 .recordType("A")
                 .content("1.2.3.4")
@@ -167,7 +167,7 @@ class PDNSServiceTest {
                 .andRespond(withStatus(HttpStatus.OK));
 
         // when & then
-        assertThatThrownBy(() -> pdnsService.addRecord(subDomain, zone, "CNAME", "target.example.com", memberId))
+        assertThatThrownBy(() -> pdnsService.addRecord(subDomain, zone, "CNAME", "target.example.com", userId))
                 .isInstanceOf(RuntimeException.class)
                 .hasMessageContaining("PowerDNS 레코드 반영에 실패했습니다.");
 
@@ -177,7 +177,7 @@ class PDNSServiceTest {
         // 2. 실패한 신규 CNAME 엔티티 삭제 확인
         verify(haveSubDomainService).deleteSubDomains(List.of(newCname));
         // 3. 기존 A 레코드 복원 생성 호출 확인 (newHaveSubDomain with 'A', '1.2.3.4')
-        verify(haveSubDomainService).newHaveSubDomain(eq(member), eq(fullDomain), eq("A"), eq("1.2.3.4"), any());
+        verify(haveSubDomainService).newHaveSubDomain(eq(user), eq(fullDomain), eq("A"), eq("1.2.3.4"), any());
         // 4. 복원된 엔티티 상태 ACTIVE 전환 확인
         verify(haveSubDomainService).setStatusActivity(List.of(restoredRecord));
     }
@@ -186,37 +186,37 @@ class PDNSServiceTest {
     @DisplayName("기존 A 레코드가 있는 상태에서 CNAME 등록 시 PowerDNS 반영에 성공하면, 기존 A 레코드는 정상 삭제되고 신규 CNAME이 ACTIVE로 확정된다")
     void cnameConflictSuccessTest() {
         // given
-        Long memberId = 1L;
+        Long userId = 1L;
         String subDomain = "testsub";
         String zone = "nulldns.top";
         String fullDomain = "testsub.nulldns.top";
 
-        Member member = Member.builder().id(memberId).build();
-        given(memberService.getMemberById(memberId)).willReturn(member);
-        given(checkAdminService.isAdmin(memberId)).willReturn(false);
+        User user = User.builder().id(userId).maxDomains(10).build();
+        given(userService.getUserById(userId)).willReturn(user);
+        given(checkAdminService.isAdmin(userId)).willReturn(false);
 
         // 기존에 A 레코드가 존재함
         given(haveSubDomainService.getSubDomainDTOs(fullDomain)).willReturn(List.of(
                 new SubDomainDto(fullDomain, "A", "1.2.3.4")
         ));
-        given(haveSubDomainService.isOwnerOfDomain(member, fullDomain)).willReturn(true);
-        given(haveSubDomainService.getExpiryDate(member, fullDomain)).willReturn(LocalDate.now().plusMonths(6));
+        given(haveSubDomainService.isOwnerOfDomain(user, fullDomain)).willReturn(true);
+        given(haveSubDomainService.getExpiryDate(user, fullDomain)).willReturn(LocalDate.now().plusMonths(6));
 
         // 기존 A 레코드 엔티티
         HaveSubDomain oldRecord = HaveSubDomain.builder()
                 .id(100L)
-                .member(member)
+                .user(user)
                 .fullDomain(fullDomain)
                 .recordType("A")
                 .content("1.2.3.4")
                 .expiryDate(LocalDate.now().plusMonths(6))
                 .build();
-        given(haveSubDomainService.getMemberSubDomainsByFullDomain(member, fullDomain)).willReturn(List.of(oldRecord));
+        given(haveSubDomainService.getUserSubDomainsByFullDomain(user, fullDomain)).willReturn(List.of(oldRecord));
 
         // 신규 CNAME 엔티티
         HaveSubDomain newCname = HaveSubDomain.builder()
                 .id(200L)
-                .member(member)
+                .user(user)
                 .fullDomain(fullDomain)
                 .recordType("CNAME")
                 .content("target.example.com.")
@@ -242,7 +242,7 @@ class PDNSServiceTest {
                 .andRespond(withStatus(HttpStatus.OK));
 
         // when
-        pdnsService.addRecord(subDomain, zone, "CNAME", "target.example.com", memberId);
+        pdnsService.addRecord(subDomain, zone, "CNAME", "target.example.com", userId);
 
         // then 검증:
         // 1. 기존 레코드 삭제 호출 확인
@@ -250,6 +250,6 @@ class PDNSServiceTest {
         // 2. 신규 CNAME 엔티티 ACTIVE 확정 확인
         verify(haveSubDomainService).setStatusActivity(newCname);
         // 3. 복원 로직(newHaveSubDomain with 'A')은 절대 호출되지 않았어야 함
-        verify(haveSubDomainService, never()).newHaveSubDomain(eq(member), eq(fullDomain), eq("A"), any(), any());
+        verify(haveSubDomainService, never()).newHaveSubDomain(eq(user), eq(fullDomain), eq("A"), any(), any());
     }
 }

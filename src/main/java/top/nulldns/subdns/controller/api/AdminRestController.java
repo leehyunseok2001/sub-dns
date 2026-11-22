@@ -18,7 +18,7 @@ import java.util.Map;
 import java.util.Set;
 
 import top.nulldns.subdns.dto.AdminDomainDto;
-import top.nulldns.subdns.dto.AdminMemberDto;
+import top.nulldns.subdns.dto.AdminUserDto;
 
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -39,24 +39,24 @@ public class AdminRestController {
 
     // --- 유저 관리 ---
     @GetMapping("/users")
-    public ResponseEntity<List<AdminMemberDto>> getUsers(@RequestParam(required = false) String query) {
-        return ResponseEntity.ok(adminService.searchMembers(query));
+    public ResponseEntity<List<AdminUserDto>> getUsers(@RequestParam(required = false) String query) {
+        return ResponseEntity.ok(adminService.searchUsers(query));
     }
 
-    @GetMapping("/users/{memberId}/domains")
-    public ResponseEntity<List<AdminDomainDto>> getUserDomains(@PathVariable Long memberId) {
-        return ResponseEntity.ok(adminService.getDomainsByMember(memberId));
+    @GetMapping("/users/{userId}/domains")
+    public ResponseEntity<List<AdminDomainDto>> getUserDomains(@PathVariable Long userId) {
+        return ResponseEntity.ok(adminService.getDomainsByUser(userId));
     }
 
-    @PostMapping("/users/{memberId}/ban")
-    public ResponseEntity<Void> banUser(@PathVariable Long memberId, @RequestParam boolean banned) {
-        adminService.setMemberBanned(memberId, banned);
+    @PostMapping("/users/{userId}/ban")
+    public ResponseEntity<Void> banUser(@PathVariable Long userId, @RequestParam boolean banned) {
+        adminService.setUserBanned(userId, banned);
         return ResponseEntity.ok().build();
     }
 
-    @PostMapping("/users/{memberId}/maxRecords")
-    public ResponseEntity<Void> updateMaxRecords(@PathVariable Long memberId, @RequestParam int maxRecords) {
-        adminService.updateMemberMaxRecords(memberId, maxRecords);
+    @PostMapping("/users/{userId}/maxRecords")
+    public ResponseEntity<Void> updateMaxRecords(@PathVariable Long userId, @RequestParam int maxRecords) {
+        adminService.updateUserMaxDomains(userId, maxRecords);
         return ResponseEntity.ok().build();
     }
 
@@ -75,8 +75,8 @@ public class AdminRestController {
     }
 
     @PostMapping("/domains/transfer")
-    public ResponseEntity<Void> transferDomain(@RequestParam String fullDomain, @RequestParam Long newMemberId) {
-        adminService.transferDomainOwnership(fullDomain, newMemberId);
+    public ResponseEntity<Void> transferDomain(@RequestParam String fullDomain, @RequestParam Long newUserId) {
+        adminService.transferDomainOwnership(fullDomain, newUserId);
         return ResponseEntity.ok().build();
     }
 

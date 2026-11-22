@@ -28,16 +28,16 @@ public class AuthRestController {
 
     @DeleteMapping("/leave")
     public ResponseEntity<Void> leave(HttpSession session) {
-        Long memberId = (Long) session.getAttribute("memberId");
-        if (memberId == null) {
+        Long userId = (Long) session.getAttribute("userId");
+        if (userId == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
 
         try {
-            authService.deleteUserAndData(memberId);
+            authService.deleteUserAndData(userId);
         } catch (Exception e) {
             log.error("회원 탈퇴 중 오류 발생: {}", e.toString());
-            log.error("탈퇴 시도한 회원 ID: {}", memberId);
+            log.error("탈퇴 시도한 유저 ID: {}", userId);
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
         }
 
