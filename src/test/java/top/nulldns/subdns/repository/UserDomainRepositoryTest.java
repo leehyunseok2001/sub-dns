@@ -1,0 +1,292 @@
+package top.nulldns.subdns.repository;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
+import org.springframework.boot.test.autoconfigure.orm.jpa.TestEntityManager;
+import org.springframework.context.annotation.Import;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
+import org.springframework.test.context.TestPropertySource;
+import top.nulldns.subdns.config.JpaConfig;
+import top.nulldns.subdns.config.finalconfig.Status;
+import top.nulldns.subdns.config.finalconfig.UserStatus;
+import top.nulldns.subdns.entity.DomainRecord;
+import top.nulldns.subdns.entity.User;
+import top.nulldns.subdns.entity.UserDomain;
+
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Optional;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+@DataJpaTest
+@Import(JpaConfig.class)
+@TestPropertySource(properties = {
+        "spring.datasource.url=jdbc:h2:mem:testdb_userdomain;DB_CLOSE_DELAY=-1;MODE=MariaDB",
+        "spring.datasource.driver-class-name=org.h2.Driver",
+        "spring.datasource.username=sa",
+        "spring.datasource.password=",
+        "spring.jpa.database-platform=org.hibernate.dialect.H2Dialect",
+        "spring.jpa.hibernate.ddl-auto=create-drop"
+})
+class UserDomainRepositoryTest {
+
+    @Autowired
+    private UserDomainRepository userDomainRepository;
+
+    @Autowired
+    private TestEntityManager entityManager;
+
+    private User testUser1;
+    private User testUser2;
+
+    @BeforeEach
+    void setUp() {
+        testUser1 = User.builder()
+                .provider("GITHUB")
+                .providerId("10001")
+                .status(UserStatus.ACTIVE)
+                .maxDomains(10)
+                .build();
+        entityManager.persist(testUser1);
+
+        testUser2 = User.builder()
+                .provider("GOOGLE")
+                .providerId("20002")
+                .status(UserStatus.ACTIVE)
+                .maxDomains(5)
+                .build();
+        entityManager.persist(testUser2);
+
+        entityManager.flush();
+        entityManager.clear();
+    }
+
+    @Test
+    @DisplayName("UserDomain 생성, 저장 및 BaseCreatedDateEntity Auditing 검증")
+    void saveUserDomain_WithAuditing_Success() {
+        // given
+        UserDomain userDomain = UserDomain.builder()
+                .user(testUser1)
+                .label("testsub")
+                .zone("nulldns.top")
+                .expiryDate(LocalDate.now().plusMonths(6))
+                .status(Status.ACTIVE)
+                .build();
+
+        // when
+        UserDomain saved = userDomainRepository.save(userDomain);
+        entityManager.flush();
+        entityManager.clear();
+
+        // then
+        Optional<UserDomain> found = userDomainRepository.findById(saved.getId());
+        assertThat(found).isPresent();
+        assertThat(found.get().getLabel()).isEqualTo("testsub");
+        assertThat(found.get().getZone()).isEqualTo("nulldns.top");
+        assertThat(found.get().getFullDomain()).isEqualTo("testsub.nulldns.top");
+        assertThat(found.get().getStatus()).isEqualTo(Status.ACTIVE);
+        assertThat(found.get().getCreatedAt()).isNotNull();
+    }
+
+    @Test
+    @DisplayName("복합 유니크 제약(label, zone) 위반 시 DataIntegrityViolationException 발생")
+    void uniqueConstraint_LabelAndZone_ThrowsException() {
+        // given
+        UserDomain domain1 = UserDomain.builder()
+                .user(testUser1)
+                .label("duplicate")
+                .zone("nulldns.top")
+                .expiryDate(LocalDate.now().plusMonths(6))
+                .status(Status.ACTIVE)
+                .build();
+        userDomainRepository.saveAndFlush(domain1);
+
+        UserDomain domain2 = UserDomain.builder()
+                .user(testUser2)
+                .label("duplicate")
+                .zone("nulldns.top")
+                .expiryDate(LocalDate.now().plusMonths(6))
+                .status(Status.ACTIVE)
+                .build();
+
+        // when & then
+        assertThatThrownBy(() -> userDomainRepository.saveAndFlush(domain2))
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    @DisplayName("UserDomain 도메인 메서드 검증: renewable, renewDate, status change 등")
+    void domainMethods_Verification() {
+        // given
+        LocalDate now = LocalDate.now();
+        UserDomain domain = UserDomain.builder()
+                .user(testUser1)
+                .label("methodtest")
+                .zone("nulldns.top")
+                .expiryDate(now.plusDays(10)) // 만료 1개월 이내 -> renewable == true
+                .status(Status.ADD_PENDING)
+                .build();
+
+        // when & then
+        assertThat(domain.isRenewable()).isTrue();
+        assertThat(domain.getUserId()).isEqualTo(testUser1.getId());
+        assertThat(domain.getFullDomain()).isEqualTo("methodtest.nulldns.top");
+
+        // 갱신 테스트
+        LocalDate maxExpiry = now.plusYears(1);
+        domain.renewDate(maxExpiry);
+        assertThat(domain.getExpiryDate()).isEqualTo(now.plusDays(10).plusMonths(6));
+
+        // 상태 전이 메서드 테스트
+        domain.changeToActive();
+        assertThat(domain.getStatus()).isEqualTo(Status.ACTIVE);
+
+        domain.changeToDeletePending();
+        assertThat(domain.getStatus()).isEqualTo(Status.DELETE_PENDING);
+
+        domain.changeToAddPending();
+        assertThat(domain.getStatus()).isEqualTo(Status.ADD_PENDING);
+
+        domain.changeStatus(Status.UPDATE_PENDING);
+        assertThat(domain.getStatus()).isEqualTo(Status.UPDATE_PENDING);
+
+        // 소유권 이전 테스트
+        domain.transferOwnership(testUser2);
+        assertThat(domain.getUser().getId()).isEqualTo(testUser2.getId());
+
+        // 레코드 편의 추가
+        DomainRecord record = DomainRecord.builder()
+                .userDomain(domain)
+                .recordType("A")
+                .content("1.2.3.4")
+                .ttl(3600)
+                .status(Status.ACTIVE)
+                .build();
+        domain.addRecord(record);
+        assertThat(domain.getRecords()).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("쿼리 메서드 findByUser, findByUserId, existsByLabelAndZone, countByUserId 등 검증")
+    void queryMethods_Verification() {
+        // given
+        UserDomain d1 = UserDomain.builder()
+                .user(testUser1)
+                .label("sub1")
+                .zone("nulldns.top")
+                .expiryDate(LocalDate.now().plusMonths(6))
+                .status(Status.ACTIVE)
+                .build();
+        UserDomain d2 = UserDomain.builder()
+                .user(testUser1)
+                .label("sub2")
+                .zone("sub.nulldns.top")
+                .expiryDate(LocalDate.now().minusDays(1)) // 만료됨
+                .status(Status.ACTIVE)
+                .build();
+        UserDomain d3 = UserDomain.builder()
+                .user(testUser2)
+                .label("testsearch")
+                .zone("nulldns.top")
+                .expiryDate(LocalDate.now().plusMonths(3))
+                .status(Status.DELETE_PENDING)
+                .build();
+
+        userDomainRepository.saveAllAndFlush(List.of(d1, d2, d3));
+        entityManager.clear();
+
+        // when & then
+        assertThat(userDomainRepository.findByUser(testUser1)).hasSize(2);
+        assertThat(userDomainRepository.findByUserId(testUser1.getId())).hasSize(2);
+        assertThat(userDomainRepository.countByUserId(testUser1.getId())).isEqualTo(2);
+
+        Optional<UserDomain> foundByLabelAndZone = userDomainRepository.findByLabelAndZone("sub1", "nulldns.top");
+        assertThat(foundByLabelAndZone).isPresent();
+
+        Optional<UserDomain> foundByUserAndLabelAndZone = userDomainRepository.findByUserAndLabelAndZone(testUser1, "sub1", "nulldns.top");
+        assertThat(foundByUserAndLabelAndZone).isPresent();
+
+        assertThat(userDomainRepository.existsByLabelAndZone("sub1", "nulldns.top")).isTrue();
+        assertThat(userDomainRepository.existsByLabelAndZone("nonexist", "nulldns.top")).isFalse();
+        assertThat(userDomainRepository.existsByLabelAndZoneAndUser("sub1", "nulldns.top", testUser1)).isTrue();
+        assertThat(userDomainRepository.existsByLabelAndZoneAndUser("sub1", "nulldns.top", testUser2)).isFalse();
+
+        List<UserDomain> deletePendingList = userDomainRepository.findByStatus(Status.DELETE_PENDING);
+        assertThat(deletePendingList).hasSize(1);
+        assertThat(deletePendingList.get(0).getLabel()).isEqualTo("testsearch");
+
+        List<UserDomain> zoneList = userDomainRepository.findByZone("nulldns.top");
+        assertThat(zoneList).hasSize(2);
+
+        // 만료 도메인 조회
+        List<UserDomain> expired = userDomainRepository.findByExpiryDateBefore(LocalDate.now(), PageRequest.of(0, 10));
+        assertThat(expired).hasSize(1);
+        assertThat(expired.get(0).getLabel()).isEqualTo("sub2");
+
+        // 검색
+        List<UserDomain> searchList = userDomainRepository.findByLabelContaining("sub");
+        assertThat(searchList).hasSize(2);
+
+        Page<UserDomain> searchPage = userDomainRepository.findByLabelContaining("test", PageRequest.of(0, 10));
+        assertThat(searchPage.getContent()).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("searchByFullDomain: label, zone, fullDomain(label.zone) 대소문자 무관 검색 및 label 정렬 페이징 검증")
+    void searchByFullDomain_MatchesLabelZoneAndFullDomain_WithLabelSort() {
+        // given
+        UserDomain d1 = UserDomain.builder()
+                .user(testUser1)
+                .label("beta")
+                .zone("alpha.nulldns.top")
+                .expiryDate(LocalDate.now().plusMonths(6))
+                .status(Status.ACTIVE)
+                .build();
+        UserDomain d2 = UserDomain.builder()
+                .user(testUser2)
+                .label("alpha")
+                .zone("example.org")
+                .expiryDate(LocalDate.now().plusMonths(6))
+                .status(Status.ACTIVE)
+                .build();
+        UserDomain d3 = UserDomain.builder()
+                .user(testUser1)
+                .label("gamma")
+                .zone("nulldns.top")
+                .expiryDate(LocalDate.now().plusMonths(6))
+                .status(Status.ACTIVE)
+                .build();
+        userDomainRepository.saveAllAndFlush(List.of(d1, d2, d3));
+        entityManager.clear();
+
+        PageRequest sortedByLabel = PageRequest.of(0, 10, Sort.by(Sort.Direction.ASC, "label"));
+
+        // 1) label 검색 (대소문자 무관)
+        Page<UserDomain> byLabel = userDomainRepository.searchByFullDomain("ALPHA", sortedByLabel);
+        assertThat(byLabel.getContent()).extracting(UserDomain::getFullDomain)
+                .containsExactly("alpha.example.org", "beta.alpha.nulldns.top");
+
+        // 2) zone 검색
+        Page<UserDomain> byZone = userDomainRepository.searchByFullDomain("EXAMPLE.ORG", sortedByLabel);
+        assertThat(byZone.getContent()).extracting(UserDomain::getFullDomain)
+                .containsExactly("alpha.example.org");
+
+        // 3) fullDomain(label.zone) 검색
+        Page<UserDomain> byFull = userDomainRepository.searchByFullDomain("Gamma.NullDNS.top", sortedByLabel);
+        assertThat(byFull.getContent()).extracting(UserDomain::getFullDomain)
+                .containsExactly("gamma.nulldns.top");
+
+        // 4) List 반환 오버로드 및 user Fetch 검증
+        List<UserDomain> listResult = userDomainRepository.searchByFullDomain("nulldns.top");
+        assertThat(listResult).hasSize(2);
+        assertThat(listResult).allSatisfy(d -> assertThat(d.getUser().getProviderId()).isNotBlank());
+    }
+}

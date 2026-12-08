@@ -1,0 +1,353 @@
+package top.nulldns.subdns.repository;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
+import org.springframework.boot.test.autoconfigure.orm.jpa.TestEntityManager;
+import org.springframework.context.annotation.Import;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.test.context.TestPropertySource;
+import top.nulldns.subdns.config.JpaConfig;
+import top.nulldns.subdns.config.finalconfig.Status;
+import top.nulldns.subdns.config.finalconfig.UserStatus;
+import top.nulldns.subdns.entity.DomainRecord;
+import top.nulldns.subdns.entity.User;
+import top.nulldns.subdns.entity.UserDomain;
+
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Optional;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+@DataJpaTest
+@Import(JpaConfig.class)
+@TestPropertySource(properties = {
+        "spring.datasource.url=jdbc:h2:mem:testdb_domainrecord;DB_CLOSE_DELAY=-1;MODE=MariaDB",
+        "spring.datasource.driver-class-name=org.h2.Driver",
+        "spring.datasource.username=sa",
+        "spring.datasource.password=",
+        "spring.jpa.database-platform=org.hibernate.dialect.H2Dialect",
+        "spring.jpa.hibernate.ddl-auto=create-drop"
+})
+class DomainRecordRepositoryTest {
+
+    @Autowired
+    private DomainRecordRepository domainRecordRepository;
+
+    @Autowired
+    private UserDomainRepository userDomainRepository;
+
+    @Autowired
+    private TestEntityManager entityManager;
+
+    private User testUser;
+    private UserDomain testDomain;
+
+    @BeforeEach
+    void setUp() {
+        testUser = User.builder()
+                .provider("GITHUB")
+                .providerId("rec_user_01")
+                .status(UserStatus.ACTIVE)
+                .build();
+        entityManager.persist(testUser);
+
+        testDomain = UserDomain.builder()
+                .user(testUser)
+                .label("recordtest")
+                .zone("nulldns.top")
+                .expiryDate(LocalDate.now().plusMonths(6))
+                .status(Status.ACTIVE)
+                .build();
+        entityManager.persist(testDomain);
+
+        entityManager.flush();
+        entityManager.clear();
+    }
+
+    @Test
+    @DisplayName("DomainRecord 생성, 저장 및 BaseUpdatedDateEntity Auditing 검증")
+    void saveDomainRecord_WithAuditing_Success() {
+        // given
+        UserDomain reloadedDomain = userDomainRepository.findById(testDomain.getId()).orElseThrow();
+        DomainRecord record = DomainRecord.builder()
+                .userDomain(reloadedDomain)
+                .recordType("A")
+                .content("192.168.0.1")
+                .ttl(3600)
+                .status(Status.ACTIVE)
+                .build();
+
+        // when
+        DomainRecord saved = domainRecordRepository.save(record);
+        entityManager.flush();
+        entityManager.clear();
+
+        // then
+        Optional<DomainRecord> found = domainRecordRepository.findById(saved.getId());
+        assertThat(found).isPresent();
+        assertThat(found.get().getRecordType()).isEqualTo("A");
+        assertThat(found.get().getContent()).isEqualTo("192.168.0.1");
+        assertThat(found.get().getTtl()).isEqualTo(3600);
+        assertThat(found.get().getStatus()).isEqualTo(Status.ACTIVE);
+        assertThat(found.get().getUpdatedAt()).isNotNull();
+    }
+
+    @Test
+    @DisplayName("복합 유니크 제약(domain_id, record_type) 위반 시 content가 달라도 예외 발생 검증")
+    void uniqueConstraint_DomainRecord_ThrowsException() {
+        // given
+        UserDomain reloadedDomain = userDomainRepository.findById(testDomain.getId()).orElseThrow();
+
+        DomainRecord rec1 = DomainRecord.builder()
+                .userDomain(reloadedDomain)
+                .recordType("A")
+                .content("1.1.1.1")
+                .ttl(3600)
+                .status(Status.ACTIVE)
+                .build();
+        domainRecordRepository.saveAndFlush(rec1);
+
+        DomainRecord rec2 = DomainRecord.builder()
+                .userDomain(reloadedDomain)
+                .recordType("A")
+                .content("2.2.2.2")
+                .ttl(3600)
+                .status(Status.ACTIVE)
+                .build();
+
+        // when & then
+        assertThatThrownBy(() -> domainRecordRepository.saveAndFlush(rec2))
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    @DisplayName("DomainRecord 도메인 메서드 검증: updateContent, updateTtl, changeStatus 등")
+    void domainMethods_Verification() {
+        // given
+        UserDomain reloadedDomain = userDomainRepository.findById(testDomain.getId()).orElseThrow();
+        DomainRecord record = DomainRecord.builder()
+                .userDomain(reloadedDomain)
+                .recordType("CNAME")
+                .content("target.domain.com")
+                .ttl(1800)
+                .status(Status.ADD_PENDING)
+                .build();
+
+        // when & then
+        record.updateContent("newtarget.domain.com");
+        assertThat(record.getContent()).isEqualTo("newtarget.domain.com");
+
+        record.updateTtl(7200);
+        assertThat(record.getTtl()).isEqualTo(7200);
+
+        record.changeToActive();
+        assertThat(record.getStatus()).isEqualTo(Status.ACTIVE);
+
+        record.changeToUpdatePending();
+        assertThat(record.getStatus()).isEqualTo(Status.UPDATE_PENDING);
+
+        record.changeToDeletePending();
+        assertThat(record.getStatus()).isEqualTo(Status.DELETE_PENDING);
+
+        record.changeToAddPending();
+        assertThat(record.getStatus()).isEqualTo(Status.ADD_PENDING);
+
+        record.changeStatus(Status.ACTIVE);
+        assertThat(record.getStatus()).isEqualTo(Status.ACTIVE);
+    }
+
+    @Test
+    @DisplayName("DomainRecordRepository 쿼리 메서드 및 집계 쿼리 검증")
+    void queryMethods_Verification() {
+        // given
+        UserDomain reloadedDomain = userDomainRepository.findById(testDomain.getId()).orElseThrow();
+
+        DomainRecord recA = DomainRecord.builder()
+                .userDomain(reloadedDomain)
+                .recordType("A")
+                .content("10.0.0.1")
+                .ttl(3600)
+                .status(Status.ACTIVE)
+                .build();
+
+        DomainRecord recAAAA = DomainRecord.builder()
+                .userDomain(reloadedDomain)
+                .recordType("AAAA")
+                .content("2001:db8::1")
+                .ttl(3600)
+                .status(Status.UPDATE_PENDING)
+                .build();
+
+        DomainRecord recTXT = DomainRecord.builder()
+                .userDomain(reloadedDomain)
+                .recordType("TXT")
+                .content("\"v=spf1 ~all\"")
+                .ttl(3600)
+                .status(Status.DELETE_PENDING)
+                .build();
+
+        domainRecordRepository.saveAllAndFlush(List.of(recA, recAAAA, recTXT));
+        entityManager.clear();
+
+        UserDomain domainForQuery = userDomainRepository.findById(testDomain.getId()).orElseThrow();
+
+        // when & then
+        List<DomainRecord> byDomain = domainRecordRepository.findByUserDomain(domainForQuery);
+        assertThat(byDomain).hasSize(3);
+
+        List<DomainRecord> byDomainId = domainRecordRepository.findByUserDomainId(domainForQuery.getId());
+        assertThat(byDomainId).hasSize(3);
+
+        List<DomainRecord> byLabelAndZone = domainRecordRepository
+                .findByUserDomain_LabelAndUserDomain_Zone("recordtest", "nulldns.top");
+        assertThat(byLabelAndZone).hasSize(3);
+
+        List<DomainRecord> activeOnlyByLabelAndZone = domainRecordRepository
+                .findByUserDomain_LabelAndUserDomain_ZoneAndStatusNot("recordtest", "nulldns.top", Status.DELETE_PENDING);
+        assertThat(activeOnlyByLabelAndZone).hasSize(2);
+        assertThat(activeOnlyByLabelAndZone).extracting(DomainRecord::getRecordType)
+                .containsExactlyInAnyOrder("A", "AAAA");
+
+        Optional<DomainRecord> foundA = domainRecordRepository
+                .findByUserDomainAndRecordType(domainForQuery, "A");
+        assertThat(foundA).isPresent();
+        assertThat(foundA.get().getContent()).isEqualTo("10.0.0.1");
+
+        Optional<DomainRecord> foundWithContent = domainRecordRepository
+                .findByUserDomainAndRecordTypeAndContent(domainForQuery, "TXT", "\"v=spf1 ~all\"");
+        assertThat(foundWithContent).isPresent();
+
+        List<DomainRecord> updatePending = domainRecordRepository.findByStatus(Status.UPDATE_PENDING);
+        assertThat(updatePending).hasSize(1);
+        assertThat(updatePending.get(0).getRecordType()).isEqualTo("AAAA");
+
+        List<DomainRecord> domainDeletePending = domainRecordRepository
+                .findByUserDomainAndStatus(domainForQuery, Status.DELETE_PENDING);
+        assertThat(domainDeletePending).hasSize(1);
+        assertThat(domainDeletePending.get(0).getRecordType()).isEqualTo("TXT");
+
+        // 집계 쿼리 countByRecordType 검증
+        List<Object[]> typeCounts = domainRecordRepository.countByRecordType();
+        assertThat(typeCounts).isNotEmpty();
+        assertThat(typeCounts).hasSize(3);
+    }
+
+    @Test
+    @DisplayName("findByUserAndLabelAndZoneAndRecordType: 사용자 소유 레코드를 userDomain JOIN FETCH로 조회한다")
+    void findByUserAndLabelAndZoneAndRecordType_FiltersByUserAndFetchesDomain() {
+        // given
+        User otherUser = User.builder()
+                .provider("GOOGLE")
+                .providerId("other_user_01")
+                .status(UserStatus.ACTIVE)
+                .build();
+        entityManager.persist(otherUser);
+
+        UserDomain reloadedDomain = userDomainRepository.findById(testDomain.getId()).orElseThrow();
+        DomainRecord recA = DomainRecord.builder()
+                .userDomain(reloadedDomain)
+                .recordType("A")
+                .content("10.0.0.1")
+                .ttl(3600)
+                .status(Status.ACTIVE)
+                .build();
+        domainRecordRepository.saveAndFlush(recA);
+        entityManager.clear();
+
+        // when
+        Optional<DomainRecord> ownerFound = domainRecordRepository
+                .findByUserAndLabelAndZoneAndRecordType(testUser, "recordtest", "nulldns.top", "A");
+        Optional<DomainRecord> otherFound = domainRecordRepository
+                .findByUserAndLabelAndZoneAndRecordType(otherUser, "recordtest", "nulldns.top", "A");
+
+        // then
+        assertThat(ownerFound).isPresent();
+        assertThat(ownerFound.get().getContent()).isEqualTo("10.0.0.1");
+        assertThat(ownerFound.get().getUserDomain().getFullDomain()).isEqualTo("recordtest.nulldns.top");
+        assertThat(otherFound).isEmpty();
+    }
+
+    @Test
+    @DisplayName("findByUserDomainIdIn: 여러 도메인 ID에 속한 레코드를 일괄 조회한다")
+    void findByUserDomainIdIn_BatchFetchesRecords() {
+        // given
+        UserDomain domain2 = UserDomain.builder()
+                .user(testUser)
+                .label("recordtest2")
+                .zone("nulldns.top")
+                .expiryDate(LocalDate.now().plusMonths(6))
+                .status(Status.ACTIVE)
+                .build();
+        entityManager.persist(domain2);
+
+        UserDomain reloadedDomain1 = userDomainRepository.findById(testDomain.getId()).orElseThrow();
+        DomainRecord rec1 = DomainRecord.builder()
+                .userDomain(reloadedDomain1)
+                .recordType("A")
+                .content("1.1.1.1")
+                .ttl(3600)
+                .status(Status.ACTIVE)
+                .build();
+        DomainRecord rec2 = DomainRecord.builder()
+                .userDomain(domain2)
+                .recordType("TXT")
+                .content("\"hello\"")
+                .ttl(3600)
+                .status(Status.ACTIVE)
+                .build();
+        domainRecordRepository.saveAllAndFlush(List.of(rec1, rec2));
+        entityManager.clear();
+
+        // when
+        List<DomainRecord> found = domainRecordRepository
+                .findByUserDomainIdIn(List.of(reloadedDomain1.getId(), domain2.getId()));
+
+        // then
+        assertThat(found).hasSize(2);
+        assertThat(found).extracting(DomainRecord::getRecordType)
+                .containsExactlyInAnyOrder("A", "TXT");
+    }
+
+    @Test
+    @DisplayName("@Transactional 컨텍스트 내 CascadeType.ALL/orphanRemoval=true 환경에서 도메인 및 레코드 삭제 flush 시 충돌 없음")
+    void deleteRecordsAndDomain_InsideTransaction_CascadeSafe() {
+        // given
+        UserDomain reloadedDomain = userDomainRepository.findById(testDomain.getId()).orElseThrow();
+        DomainRecord recA = DomainRecord.builder()
+                .userDomain(reloadedDomain)
+                .recordType("A")
+                .content("10.0.0.1")
+                .ttl(3600)
+                .status(Status.DELETE_PENDING)
+                .build();
+        DomainRecord recTxt = DomainRecord.builder()
+                .userDomain(reloadedDomain)
+                .recordType("TXT")
+                .content("\"spf\"")
+                .ttl(3600)
+                .status(Status.DELETE_PENDING)
+                .build();
+        domainRecordRepository.saveAllAndFlush(List.of(recA, recTxt));
+        entityManager.clear();
+
+        // when: 동일 트랜잭션 내에서 조회 후 orphanRemoval=true 컬렉션 초기화 상태에서도 안전 삭제
+        UserDomain managedDomain = userDomainRepository.findById(testDomain.getId()).orElseThrow();
+        List<DomainRecord> managedRecords = domainRecordRepository.findByUserDomain(managedDomain);
+        assertThat(managedRecords).hasSize(2);
+
+        managedDomain.getRecords().clear();
+        domainRecordRepository.deleteAll(managedRecords);
+        userDomainRepository.deleteAll(List.of(managedDomain));
+        entityManager.flush();
+        entityManager.clear();
+
+        // then
+        assertThat(userDomainRepository.findById(testDomain.getId())).isEmpty();
+        assertThat(domainRecordRepository.findByUserDomainId(testDomain.getId())).isEmpty();
+    }
+}

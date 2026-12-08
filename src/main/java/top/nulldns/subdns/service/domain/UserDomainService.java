@@ -1,0 +1,163 @@
+package top.nulldns.subdns.service.domain;
+
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
+import top.nulldns.subdns.config.finalconfig.Status;
+import top.nulldns.subdns.entity.User;
+import top.nulldns.subdns.entity.UserDomain;
+import top.nulldns.subdns.repository.UserDomainRepository;
+import top.nulldns.subdns.service.facade.ExpirationDomainDateService;
+
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Optional;
+
+@Service
+@RequiredArgsConstructor
+@Slf4j
+public class UserDomainService {
+
+    private final UserDomainRepository userDomainRepository;
+    private final ExpirationDomainDateService expirationDomainDateService;
+
+    public void renewDate(User user, String label, String zone) {
+        UserDomain userDomain = userDomainRepository.findByUserAndLabelAndZone(user, label, zone)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN, "도메인 소유자가 아닙니다."));
+
+        if (!userDomain.isRenewable()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "도메인을 갱신할 수 없습니다. 갱신 가능 날짜가 아직 도래하지 않았습니다.");
+        }
+
+        LocalDate maximumExpiryDate = expirationDomainDateService.getDomainExpiryDate(zone);
+        userDomain.renewDate(maximumExpiryDate);
+        userDomainRepository.save(userDomain);
+    }
+
+    public UserDomain createUserDomain(User user, String label, String zone, LocalDate expiryDate, Status status) {
+        UserDomain userDomain = UserDomain.builder()
+                .user(user)
+                .label(label)
+                .zone(zone)
+                .expiryDate(expiryDate)
+                .status(status)
+                .build();
+        return userDomainRepository.save(userDomain);
+    }
+
+    public Optional<UserDomain> getUserDomain(User user, String label, String zone) {
+        return userDomainRepository.findByUserAndLabelAndZone(user, label, zone);
+    }
+
+    public Optional<UserDomain> getUserDomain(String label, String zone) {
+        return userDomainRepository.findByLabelAndZone(label, zone);
+    }
+
+    public UserDomain getUserDomainById(Long id) {
+        return userDomainRepository.findById(id).orElse(null);
+    }
+
+    public List<UserDomain> getUserDomains(Long userId) {
+        return userDomainRepository.findByUserId(userId);
+    }
+
+    public List<UserDomain> getUserDomains(User user) {
+        return userDomainRepository.findByUser(user);
+    }
+
+    public int getOwnedDomainCount(Long userId) {
+        return userDomainRepository.countByUserId(userId);
+    }
+
+    public LocalDate getExpiryDate(User user, String label, String zone) {
+        return userDomainRepository.findByUserAndLabelAndZone(user, label, zone)
+                .map(UserDomain::getExpiryDate)
+                .orElse(null);
+    }
+
+    public boolean isOwnerOfDomain(User user, String label, String zone) {
+        return userDomainRepository.existsByLabelAndZoneAndUser(label, zone, user);
+    }
+
+    public boolean canAddSubDomain(String label, String zone) {
+        return !userDomainRepository.existsByLabelAndZone(label, zone);
+    }
+
+    public List<UserDomain> getDomainsByStatus(Status status) {
+        return userDomainRepository.findByStatus(status);
+    }
+
+    public List<UserDomain> getDomainsByZone(String zone) {
+        return userDomainRepository.findByZone(zone);
+    }
+
+    public List<UserDomain> getExpiredDomains(LocalDate date, int limit) {
+        return userDomainRepository.findByExpiryDateBefore(date, PageRequest.of(0, limit));
+    }
+
+    public List<UserDomain> searchDomains(String query) {
+        return userDomainRepository.findByLabelContaining(query);
+    }
+
+    public Page<UserDomain> searchDomainsPaged(String query, Pageable pageable) {
+        return userDomainRepository.findByLabelContaining(query, pageable);
+    }
+
+    public List<UserDomain> getAllDomains() {
+        return userDomainRepository.findAll();
+    }
+
+    public Page<UserDomain> getAllDomainsPaged(Pageable pageable) {
+        return userDomainRepository.findAll(pageable);
+    }
+
+    public void transferOwnership(String label, String zone, User newOwner) {
+        userDomainRepository.findByLabelAndZone(label, zone).ifPresent(domain -> {
+            domain.transferOwnership(newOwner);
+            userDomainRepository.save(domain);
+        });
+    }
+
+    public void updateExpiryDate(Long domainId, LocalDate newExpiryDate) {
+        userDomainRepository.findById(domainId).ifPresent(domain -> {
+            domain.updateExpiryDate(newExpiryDate);
+            userDomainRepository.save(domain);
+        });
+    }
+
+    public void setStatusActive(UserDomain domain) {
+        domain.changeToActive();
+        userDomainRepository.save(domain);
+    }
+
+    public void setStatusActive(List<UserDomain> domains) {
+        for (UserDomain domain : domains) {
+            domain.changeToActive();
+        }
+        userDomainRepository.saveAll(domains);
+    }
+
+    public void setDeletePending(List<UserDomain> domains) {
+        for (UserDomain domain : domains) {
+            domain.changeToDeletePending();
+        }
+        userDomainRepository.saveAll(domains);
+    }
+
+    public void deleteUserDomain(UserDomain domain) {
+        userDomainRepository.delete(domain);
+    }
+
+    public void deleteUserDomains(List<UserDomain> domains) {
+        userDomainRepository.deleteAll(domains);
+    }
+
+    public long getTotalDomainCount() {
+        return userDomainRepository.count();
+    }
+}

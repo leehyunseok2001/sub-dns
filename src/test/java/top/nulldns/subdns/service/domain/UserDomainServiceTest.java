@@ -1,0 +1,561 @@
+package top.nulldns.subdns.service.domain;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
+import top.nulldns.subdns.config.finalconfig.Status;
+import top.nulldns.subdns.entity.User;
+import top.nulldns.subdns.entity.UserDomain;
+import top.nulldns.subdns.repository.UserDomainRepository;
+import top.nulldns.subdns.service.facade.ExpirationDomainDateService;
+
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Optional;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+
+@ExtendWith(MockitoExtension.class)
+class UserDomainServiceTest {
+
+    @Mock
+    private UserDomainRepository userDomainRepository;
+
+    @Mock
+    private ExpirationDomainDateService expirationDomainDateService;
+
+    @InjectMocks
+    private UserDomainService userDomainService;
+
+    @Test
+    @DisplayName("renewDate: 정상적인 갱신 요청 시 6개월 연장(최대 만료일 이내) 후 저장한다")
+    void renewDate_ValidRequest_ExtendsExpiryDateAndSaves() {
+        // given
+        User user = User.builder().id(1L).build();
+        LocalDate now = LocalDate.now();
+        // 만료일이 현재로부터 15일 뒤 (1개월 이내이므로 isRenewable == true)
+        LocalDate currentExpiry = now.plusDays(15);
+        UserDomain userDomain = UserDomain.builder()
+                .id(10L)
+                .user(user)
+                .label("test")
+                .zone("nulldns.top")
+                .expiryDate(currentExpiry)
+                .status(Status.ACTIVE)
+                .build();
+
+        LocalDate maxDate = now.plusYears(1);
+        given(userDomainRepository.findByUserAndLabelAndZone(user, "test", "nulldns.top"))
+                .willReturn(Optional.of(userDomain));
+        given(expirationDomainDateService.getDomainExpiryDate("nulldns.top"))
+                .willReturn(maxDate);
+
+        // when
+        userDomainService.renewDate(user, "test", "nulldns.top");
+
+        // then
+        assertThat(userDomain.getExpiryDate()).isEqualTo(currentExpiry.plusMonths(6));
+        verify(userDomainRepository).save(userDomain);
+    }
+
+    @Test
+    @DisplayName("renewDate: 도메인 소유자가 아니거나 존재하지 않는 도메인 갱신 시 FORBIDDEN 예외 발생")
+    void renewDate_NotOwnerOrNotFound_ThrowsForbidden() {
+        // given
+        User user = User.builder().id(1L).build();
+        given(userDomainRepository.findByUserAndLabelAndZone(user, "test", "nulldns.top"))
+                .willReturn(Optional.empty());
+
+        // when & then
+        assertThatThrownBy(() -> userDomainService.renewDate(user, "test", "nulldns.top"))
+                .isInstanceOf(ResponseStatusException.class)
+                .matches(e -> ((ResponseStatusException) e).getStatusCode() == HttpStatus.FORBIDDEN)
+                .hasMessageContaining("도메인 소유자가 아닙니다.");
+        verify(userDomainRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("renewDate: 갱신 가능 시기가 도래하지 않은 경우 BAD_REQUEST 예외 발생")
+    void renewDate_NotRenewable_ThrowsBadRequest() {
+        // given
+        User user = User.builder().id(1L).build();
+        LocalDate now = LocalDate.now();
+        // 만료일이 3개월 뒤 (1개월 전 이전이므로 isRenewable == false)
+        LocalDate currentExpiry = now.plusMonths(3);
+        UserDomain userDomain = UserDomain.builder()
+                .id(10L)
+                .user(user)
+                .label("test")
+                .zone("nulldns.top")
+                .expiryDate(currentExpiry)
+                .status(Status.ACTIVE)
+                .build();
+
+        given(userDomainRepository.findByUserAndLabelAndZone(user, "test", "nulldns.top"))
+                .willReturn(Optional.of(userDomain));
+
+        // when & then
+        assertThatThrownBy(() -> userDomainService.renewDate(user, "test", "nulldns.top"))
+                .isInstanceOf(ResponseStatusException.class)
+                .matches(e -> ((ResponseStatusException) e).getStatusCode() == HttpStatus.BAD_REQUEST)
+                .hasMessageContaining("갱신 가능 날짜가 아직 도래하지 않았습니다.");
+        verify(userDomainRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("createUserDomain: 신규 UserDomain 엔티티를 생성하고 저장한다")
+    void createUserDomain_Valid_SavesAndReturns() {
+        // given
+        User user = User.builder().id(1L).build();
+        LocalDate expiry = LocalDate.now().plusMonths(6);
+        UserDomain createdDomain = UserDomain.builder()
+                .id(100L)
+                .user(user)
+                .label("myhost")
+                .zone("nulldns.top")
+                .expiryDate(expiry)
+                .status(Status.ADD_PENDING)
+                .build();
+
+        given(userDomainRepository.save(any(UserDomain.class))).willReturn(createdDomain);
+
+        // when
+        UserDomain result = userDomainService.createUserDomain(user, "myhost", "nulldns.top", expiry, Status.ADD_PENDING);
+
+        // then
+        assertThat(result).isNotNull();
+        assertThat(result.getId()).isEqualTo(100L);
+        assertThat(result.getLabel()).isEqualTo("myhost");
+        assertThat(result.getZone()).isEqualTo("nulldns.top");
+        assertThat(result.getStatus()).isEqualTo(Status.ADD_PENDING);
+
+        ArgumentCaptor<UserDomain> captor = ArgumentCaptor.forClass(UserDomain.class);
+        verify(userDomainRepository).save(captor.capture());
+        UserDomain captured = captor.getValue();
+        assertThat(captured.getLabel()).isEqualTo("myhost");
+        assertThat(captured.getZone()).isEqualTo("nulldns.top");
+        assertThat(captured.getUser()).isEqualTo(user);
+        assertThat(captured.getExpiryDate()).isEqualTo(expiry);
+        assertThat(captured.getStatus()).isEqualTo(Status.ADD_PENDING);
+    }
+
+    @Test
+    @DisplayName("getUserDomain: User와 label, zone으로 단건 조회한다")
+    void getUserDomain_ByUserAndLabelAndZone_ReturnsOptional() {
+        // given
+        User user = User.builder().id(1L).build();
+        UserDomain domain = UserDomain.builder().id(1L).label("sub").zone("nulldns.top").build();
+        given(userDomainRepository.findByUserAndLabelAndZone(user, "sub", "nulldns.top"))
+                .willReturn(Optional.of(domain));
+
+        // when
+        Optional<UserDomain> result = userDomainService.getUserDomain(user, "sub", "nulldns.top");
+
+        // then
+        assertThat(result).isPresent();
+        assertThat(result.get().getId()).isEqualTo(1L);
+    }
+
+    @Test
+    @DisplayName("getUserDomain: label과 zone으로 단건 조회한다")
+    void getUserDomain_ByLabelAndZone_ReturnsOptional() {
+        // given
+        UserDomain domain = UserDomain.builder().id(2L).label("sub2").zone("nulldns.top").build();
+        given(userDomainRepository.findByLabelAndZone("sub2", "nulldns.top"))
+                .willReturn(Optional.of(domain));
+
+        // when
+        Optional<UserDomain> result = userDomainService.getUserDomain("sub2", "nulldns.top");
+
+        // then
+        assertThat(result).isPresent();
+        assertThat(result.get().getId()).isEqualTo(2L);
+    }
+
+    @Test
+    @DisplayName("getUserDomainById: id로 도메인을 조회한다")
+    void getUserDomainById_ExistingId_ReturnsDomain() {
+        // given
+        UserDomain domain = UserDomain.builder().id(5L).label("host").zone("nulldns.top").build();
+        given(userDomainRepository.findById(5L)).willReturn(Optional.of(domain));
+
+        // when
+        UserDomain result = userDomainService.getUserDomainById(5L);
+
+        // then
+        assertThat(result).isNotNull();
+        assertThat(result.getId()).isEqualTo(5L);
+    }
+
+    @Test
+    @DisplayName("getUserDomainById: 존재하지 않는 id 조회 시 null을 반환한다")
+    void getUserDomainById_NonExistingId_ReturnsNull() {
+        // given
+        given(userDomainRepository.findById(999L)).willReturn(Optional.empty());
+
+        // when
+        UserDomain result = userDomainService.getUserDomainById(999L);
+
+        // then
+        assertThat(result).isNull();
+    }
+
+    @Test
+    @DisplayName("getUserDomains: userId로 해당 유저의 모든 도메인 목록을 조회한다")
+    void getUserDomains_ByUserId_ReturnsList() {
+        // given
+        List<UserDomain> list = List.of(
+                UserDomain.builder().id(1L).label("a").zone("nulldns.top").build(),
+                UserDomain.builder().id(2L).label("b").zone("nulldns.top").build()
+        );
+        given(userDomainRepository.findByUserId(1L)).willReturn(list);
+
+        // when
+        List<UserDomain> result = userDomainService.getUserDomains(1L);
+
+        // then
+        assertThat(result).hasSize(2);
+        verify(userDomainRepository).findByUserId(1L);
+    }
+
+    @Test
+    @DisplayName("getUserDomains: User 객체로 해당 유저의 모든 도메인 목록을 조회한다")
+    void getUserDomains_ByUser_ReturnsList() {
+        // given
+        User user = User.builder().id(1L).build();
+        List<UserDomain> list = List.of(
+                UserDomain.builder().id(1L).label("a").zone("nulldns.top").build()
+        );
+        given(userDomainRepository.findByUser(user)).willReturn(list);
+
+        // when
+        List<UserDomain> result = userDomainService.getUserDomains(user);
+
+        // then
+        assertThat(result).hasSize(1);
+        verify(userDomainRepository).findByUser(user);
+    }
+
+    @Test
+    @DisplayName("getOwnedDomainCount: userId로 보유 도메인 수를 반환한다")
+    void getOwnedDomainCount_ReturnsCount() {
+        // given
+        given(userDomainRepository.countByUserId(1L)).willReturn(3);
+
+        // when
+        int count = userDomainService.getOwnedDomainCount(1L);
+
+        // then
+        assertThat(count).isEqualTo(3);
+        verify(userDomainRepository).countByUserId(1L);
+    }
+
+    @Test
+    @DisplayName("getExpiryDate: 특정 유저의 도메인 만료일을 조회한다")
+    void getExpiryDate_ReturnsLocalDate() {
+        // given
+        User user = User.builder().id(1L).build();
+        LocalDate expiry = LocalDate.of(2026, 12, 31);
+        UserDomain domain = UserDomain.builder().expiryDate(expiry).build();
+        given(userDomainRepository.findByUserAndLabelAndZone(user, "test", "nulldns.top"))
+                .willReturn(Optional.of(domain));
+
+        // when
+        LocalDate result = userDomainService.getExpiryDate(user, "test", "nulldns.top");
+
+        // then
+        assertThat(result).isEqualTo(expiry);
+    }
+
+    @Test
+    @DisplayName("getExpiryDate: 존재하지 않는 도메인이면 null을 반환한다")
+    void getExpiryDate_NotFound_ReturnsNull() {
+        // given
+        User user = User.builder().id(1L).build();
+        given(userDomainRepository.findByUserAndLabelAndZone(user, "test", "nulldns.top"))
+                .willReturn(Optional.empty());
+
+        // when
+        LocalDate result = userDomainService.getExpiryDate(user, "test", "nulldns.top");
+
+        // then
+        assertThat(result).isNull();
+    }
+
+    @Test
+    @DisplayName("isOwnerOfDomain: 유저가 해당 도메인의 소유자인지 확인한다")
+    void isOwnerOfDomain_ReturnsBoolean() {
+        // given
+        User user = User.builder().id(1L).build();
+        given(userDomainRepository.existsByLabelAndZoneAndUser("test", "nulldns.top", user)).willReturn(true);
+
+        // when
+        boolean isOwner = userDomainService.isOwnerOfDomain(user, "test", "nulldns.top");
+
+        // then
+        assertThat(isOwner).isTrue();
+    }
+
+    @Test
+    @DisplayName("canAddSubDomain: 도메인이 존재하지 않으면 true, 이미 존재하면 false를 반환한다")
+    void canAddSubDomain_ReturnsBoolean() {
+        // given
+        given(userDomainRepository.existsByLabelAndZone("test", "nulldns.top")).willReturn(false);
+        given(userDomainRepository.existsByLabelAndZone("dup", "nulldns.top")).willReturn(true);
+
+        // when & then
+        assertThat(userDomainService.canAddSubDomain("test", "nulldns.top")).isTrue();
+        assertThat(userDomainService.canAddSubDomain("dup", "nulldns.top")).isFalse();
+    }
+
+    @Test
+    @DisplayName("getDomainsByStatus: 특정 Status의 도메인 목록을 조회한다")
+    void getDomainsByStatus_ReturnsList() {
+        // given
+        List<UserDomain> domains = List.of(UserDomain.builder().id(1L).status(Status.ADD_PENDING).build());
+        given(userDomainRepository.findByStatus(Status.ADD_PENDING)).willReturn(domains);
+
+        // when
+        List<UserDomain> result = userDomainService.getDomainsByStatus(Status.ADD_PENDING);
+
+        // then
+        assertThat(result).hasSize(1);
+        verify(userDomainRepository).findByStatus(Status.ADD_PENDING);
+    }
+
+    @Test
+    @DisplayName("getDomainsByZone: 특정 zone의 도메인 목록을 조회한다")
+    void getDomainsByZone_ReturnsList() {
+        // given
+        List<UserDomain> domains = List.of(UserDomain.builder().id(1L).zone("nulldns.top").build());
+        given(userDomainRepository.findByZone("nulldns.top")).willReturn(domains);
+
+        // when
+        List<UserDomain> result = userDomainService.getDomainsByZone("nulldns.top");
+
+        // then
+        assertThat(result).hasSize(1);
+        verify(userDomainRepository).findByZone("nulldns.top");
+    }
+
+    @Test
+    @DisplayName("getExpiredDomains: 특정 날짜 이전 만료 도메인을 limit 개수만큼 조회한다")
+    void getExpiredDomains_ReturnsList() {
+        // given
+        LocalDate target = LocalDate.now();
+        List<UserDomain> expired = List.of(UserDomain.builder().id(1L).build());
+        given(userDomainRepository.findByExpiryDateBefore(target, PageRequest.of(0, 50)))
+                .willReturn(expired);
+
+        // when
+        List<UserDomain> result = userDomainService.getExpiredDomains(target, 50);
+
+        // then
+        assertThat(result).hasSize(1);
+        verify(userDomainRepository).findByExpiryDateBefore(target, PageRequest.of(0, 50));
+    }
+
+    @Test
+    @DisplayName("searchDomains: label에 검색어가 포함된 도메인 목록을 조회한다")
+    void searchDomains_ReturnsList() {
+        // given
+        List<UserDomain> matched = List.of(UserDomain.builder().id(1L).label("subtest").build());
+        given(userDomainRepository.findByLabelContaining("test")).willReturn(matched);
+
+        // when
+        List<UserDomain> result = userDomainService.searchDomains("test");
+
+        // then
+        assertThat(result).hasSize(1);
+        verify(userDomainRepository).findByLabelContaining("test");
+    }
+
+    @Test
+    @DisplayName("searchDomainsPaged: 검색어가 포함된 도메인을 페이징 조회한다")
+    void searchDomainsPaged_ReturnsPage() {
+        // given
+        Pageable pageable = PageRequest.of(0, 10);
+        Page<UserDomain> page = new PageImpl<>(List.of(UserDomain.builder().id(1L).build()), pageable, 1);
+        given(userDomainRepository.findByLabelContaining("test", pageable)).willReturn(page);
+
+        // when
+        Page<UserDomain> result = userDomainService.searchDomainsPaged("test", pageable);
+
+        // then
+        assertThat(result.getContent()).hasSize(1);
+        verify(userDomainRepository).findByLabelContaining("test", pageable);
+    }
+
+    @Test
+    @DisplayName("getAllDomains: 전체 도메인 목록을 조회한다")
+    void getAllDomains_ReturnsAll() {
+        // given
+        List<UserDomain> all = List.of(UserDomain.builder().id(1L).build());
+        given(userDomainRepository.findAll()).willReturn(all);
+
+        // when
+        List<UserDomain> result = userDomainService.getAllDomains();
+
+        // then
+        assertThat(result).hasSize(1);
+        verify(userDomainRepository).findAll();
+    }
+
+    @Test
+    @DisplayName("getAllDomainsPaged: 전체 도메인을 페이징 조회한다")
+    void getAllDomainsPaged_ReturnsPage() {
+        // given
+        Pageable pageable = PageRequest.of(0, 10);
+        Page<UserDomain> page = new PageImpl<>(List.of(UserDomain.builder().id(1L).build()), pageable, 1);
+        given(userDomainRepository.findAll(pageable)).willReturn(page);
+
+        // when
+        Page<UserDomain> result = userDomainService.getAllDomainsPaged(pageable);
+
+        // then
+        assertThat(result.getContent()).hasSize(1);
+        verify(userDomainRepository).findAll(pageable);
+    }
+
+    @Test
+    @DisplayName("transferOwnership: 도메인 소유자를 변경하고 저장한다")
+    void transferOwnership_UpdatesOwnerAndSaves() {
+        // given
+        User oldOwner = User.builder().id(1L).build();
+        User newOwner = User.builder().id(2L).build();
+        UserDomain domain = UserDomain.builder()
+                .id(1L)
+                .user(oldOwner)
+                .label("test")
+                .zone("nulldns.top")
+                .build();
+        given(userDomainRepository.findByLabelAndZone("test", "nulldns.top"))
+                .willReturn(Optional.of(domain));
+
+        // when
+        userDomainService.transferOwnership("test", "nulldns.top", newOwner);
+
+        // then
+        assertThat(domain.getUser()).isEqualTo(newOwner);
+        verify(userDomainRepository).save(domain);
+    }
+
+    @Test
+    @DisplayName("updateExpiryDate: domainId로 조회 후 만료일을 변경하고 저장한다")
+    void updateExpiryDate_UpdatesDateAndSaves() {
+        // given
+        LocalDate newExpiry = LocalDate.of(2027, 1, 1);
+        UserDomain domain = UserDomain.builder().id(1L).expiryDate(LocalDate.now()).build();
+        given(userDomainRepository.findById(1L)).willReturn(Optional.of(domain));
+
+        // when
+        userDomainService.updateExpiryDate(1L, newExpiry);
+
+        // then
+        assertThat(domain.getExpiryDate()).isEqualTo(newExpiry);
+        verify(userDomainRepository).save(domain);
+    }
+
+    @Test
+    @DisplayName("setStatusActive(단건): 상태를 ACTIVE로 변경 후 저장한다")
+    void setStatusActive_Single_UpdatesStatusAndSaves() {
+        // given
+        UserDomain domain = UserDomain.builder().id(1L).status(Status.ADD_PENDING).build();
+
+        // when
+        userDomainService.setStatusActive(domain);
+
+        // then
+        assertThat(domain.getStatus()).isEqualTo(Status.ACTIVE);
+        verify(userDomainRepository).save(domain);
+    }
+
+    @Test
+    @DisplayName("setStatusActive(다건): 여러 도메인의 상태를 ACTIVE로 변경 후 saveAll 한다")
+    void setStatusActive_List_UpdatesStatusAndSavesAll() {
+        // given
+        List<UserDomain> domains = List.of(
+                UserDomain.builder().id(1L).status(Status.ADD_PENDING).build(),
+                UserDomain.builder().id(2L).status(Status.UPDATE_PENDING).build()
+        );
+
+        // when
+        userDomainService.setStatusActive(domains);
+
+        // then
+        assertThat(domains.get(0).getStatus()).isEqualTo(Status.ACTIVE);
+        assertThat(domains.get(1).getStatus()).isEqualTo(Status.ACTIVE);
+        verify(userDomainRepository).saveAll(domains);
+    }
+
+    @Test
+    @DisplayName("setDeletePending: 여러 도메인의 상태를 DELETE_PENDING으로 변경 후 saveAll 한다")
+    void setDeletePending_UpdatesStatusAndSavesAll() {
+        // given
+        List<UserDomain> domains = List.of(
+                UserDomain.builder().id(1L).status(Status.ACTIVE).build()
+        );
+
+        // when
+        userDomainService.setDeletePending(domains);
+
+        // then
+        assertThat(domains.get(0).getStatus()).isEqualTo(Status.DELETE_PENDING);
+        verify(userDomainRepository).saveAll(domains);
+    }
+
+    @Test
+    @DisplayName("deleteUserDomain: 도메인을 단건 삭제한다")
+    void deleteUserDomain_DeletesEntity() {
+        // given
+        UserDomain domain = UserDomain.builder().id(1L).build();
+
+        // when
+        userDomainService.deleteUserDomain(domain);
+
+        // then
+        verify(userDomainRepository).delete(domain);
+    }
+
+    @Test
+    @DisplayName("deleteUserDomains: 도메인 목록을 일괄 삭제한다")
+    void deleteUserDomains_DeletesList() {
+        // given
+        List<UserDomain> domains = List.of(UserDomain.builder().id(1L).build());
+
+        // when
+        userDomainService.deleteUserDomains(domains);
+
+        // then
+        verify(userDomainRepository).deleteAll(domains);
+    }
+
+    @Test
+    @DisplayName("getTotalDomainCount: 전체 도메인 수를 반환한다")
+    void getTotalDomainCount_ReturnsCount() {
+        // given
+        given(userDomainRepository.count()).willReturn(150L);
+
+        // when
+        long count = userDomainService.getTotalDomainCount();
+
+        // then
+        assertThat(count).isEqualTo(150L);
+        verify(userDomainRepository).count();
+    }
+}
