@@ -30,7 +30,7 @@ import java.time.LocalDate;
         name = "have_sub_domain",
         uniqueConstraints = {
             @UniqueConstraint(
-                    name = "uk_user_full_domain_record_type",
+                    name = "uk_member_full_domain_record_type",
                     columnNames = {"full_domain", "record_type"}
             )
         }
@@ -41,8 +41,8 @@ public class HaveSubDomain {
     private Long id;
 
     @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "user_id", referencedColumnName = "id", nullable = false)
-    private User user;
+    @JoinColumn(name = "member_id", referencedColumnName = "id", nullable = false)
+    private Member member;
 
     @Column(name = "full_domain", nullable = false)
     private String fullDomain;
@@ -59,8 +59,8 @@ public class HaveSubDomain {
     @Column(name = "domain_status", length = 15)
     private Status domainStatus;
 
-    public Long getUserId() {
-        return this.user.getId();
+    public Long getMemberId() {
+        return this.member.getId();
     }
 
     public void updateContent(String content) {

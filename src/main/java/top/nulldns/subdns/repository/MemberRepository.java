@@ -2,7 +2,7 @@ package top.nulldns.subdns.repository;
 
 import org.springframework.data.jpa.repository.JpaRepository;
 import top.nulldns.subdns.config.finalconfig.Status;
-import top.nulldns.subdns.dao.Member;
+import top.nulldns.subdns.entity.Member;
 
 import java.util.List;
 import java.util.Optional;

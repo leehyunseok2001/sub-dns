@@ -1,4 +1,4 @@
-package top.nulldns.subdns.dao;
+package top.nulldns.subdns.entity;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;

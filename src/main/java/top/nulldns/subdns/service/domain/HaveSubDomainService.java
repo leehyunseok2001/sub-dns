@@ -8,7 +8,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 import top.nulldns.subdns.config.finalconfig.Status;
 import top.nulldns.subdns.entity.HaveSubDomain;
-import top.nulldns.subdns.entity.User;
+import top.nulldns.subdns.entity.Member;
 import top.nulldns.subdns.dto.SubDomainDto;
 import top.nulldns.subdns.repository.HaveSubDomainRepository;
 import top.nulldns.subdns.service.facade.ExpirationDomainDateService;
@@ -25,8 +25,8 @@ public class HaveSubDomainService {
     private final HaveSubDomainRepository haveSubDomainRepository;
     private final ExpirationDomainDateService expirationDomainDateService;
 
-    public void renewDate(User user, String subDomain, String zone) {
-        List<HaveSubDomain> subDomains = haveSubDomainRepository.findByUserAndFullDomain(user, subDomain + "." + zone);
+    public void renewDate(Member member, String subDomain, String zone) {
+        List<HaveSubDomain> subDomains = haveSubDomainRepository.findByMemberAndFullDomain(member, subDomain + "." + zone);
         if (subDomains.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "도메인 소유자가 아닙니다.");
         }
@@ -73,30 +73,30 @@ public class HaveSubDomainService {
         haveSubDomainRepository.deleteAll(haveSubDomains);
     }
 
-    public int getOwnedDomainCount(Long userId) {
-        return haveSubDomainRepository.countDistinctFullDomainByUserId(userId);
+    public int getOwnedDomainCount(Long memberId) {
+        return haveSubDomainRepository.countDistinctFullDomainByMemberId(memberId);
     }
 
-    public LocalDate getExpiryDate(User user, String fullDomain) {
-        return haveSubDomainRepository.findByUserAndFullDomain(user, fullDomain).getFirst().getExpiryDate();
+    public LocalDate getExpiryDate(Member member, String fullDomain) {
+        return haveSubDomainRepository.findByMemberAndFullDomain(member, fullDomain).getFirst().getExpiryDate();
     }
 
-    public boolean isOwnerOfDomain(User user, String fullDomain) {
-        return haveSubDomainRepository.existsByFullDomainAndUser(fullDomain, user);
+    public boolean isOwnerOfDomain(Member member, String fullDomain) {
+        return haveSubDomainRepository.existsByFullDomainAndMember(fullDomain, member);
     }
 
     public boolean canAddSubDomain(String fullDomain) {
         return !haveSubDomainRepository.existsByFullDomain(fullDomain);
     }
 
-    public HaveSubDomain getHaveSubDomainByDetailInfo(User user, String fullDomain, String recordType) {
-        return haveSubDomainRepository.findByUserAndFullDomainAndRecordType(user, fullDomain, recordType);
+    public HaveSubDomain getHaveSubDomainByDetailInfo(Member member, String fullDomain, String recordType) {
+        return haveSubDomainRepository.findByMemberAndFullDomainAndRecordType(member, fullDomain, recordType);
     }
 
-    public HaveSubDomain newHaveSubDomain(User user, String fullDomain, String recordType, String content, LocalDate expiryDate) {
+    public HaveSubDomain newHaveSubDomain(Member member, String fullDomain, String recordType, String content, LocalDate expiryDate) {
         return haveSubDomainRepository.save(
                 HaveSubDomain.builder()
-                        .user(user)
+                        .member(member)
                         .fullDomain(fullDomain)
                         .recordType(recordType)
                         .content(content)
@@ -106,23 +106,23 @@ public class HaveSubDomainService {
         );
     }
 
-    public List<HaveSubDomain> getDistinctSubDomainsByUserId(Long userId) {
-        return haveSubDomainRepository.findDistinctByUserId(userId);
+    public List<HaveSubDomain> getDistinctSubDomainsByMemberId(Long memberId) {
+        return haveSubDomainRepository.findDistinctByMemberId(memberId);
     }
 
     public List<HaveSubDomain> getAvailableSubDomains(Status status) {
         return haveSubDomainRepository.findByDomainStatus(status);
     }
 
-    public List<HaveSubDomain> getUserSubDomains(User user) {
-        return haveSubDomainRepository.findByUser(user);
+    public List<HaveSubDomain> getMemberSubDomains(Member member) {
+        return haveSubDomainRepository.findByMember(member);
     }
 
-    public List<HaveSubDomain> getUserSubDomainsByFullDomain(User user, String fullDomain) {
-        if (user == null) {
+    public List<HaveSubDomain> getMemberSubDomainsByFullDomain(Member member, String fullDomain) {
+        if (member == null) {
             return haveSubDomainRepository.findByFullDomain(fullDomain);
         }
-        return haveSubDomainRepository.findByUserAndFullDomain(user, fullDomain);
+        return haveSubDomainRepository.findByMemberAndFullDomain(member, fullDomain);
     }
 
     public List<HaveSubDomain> getSubDomainsByZone(String zone) {
@@ -154,7 +154,7 @@ public class HaveSubDomainService {
         return haveSubDomainRepository.findAll();
     }
 
-    public void transferOwnership(String fullDomain, User newOwner) {
+    public void transferOwnership(String fullDomain, Member newOwner) {
         List<HaveSubDomain> subDomains = haveSubDomainRepository.findByFullDomain(fullDomain);
 
         List<HaveSubDomain> updatedSubDomains = new ArrayList<>();
@@ -162,7 +162,7 @@ public class HaveSubDomainService {
             updatedSubDomains.add(
                     HaveSubDomain.builder()
                             .id(subDomain.getId())
-                            .user(newOwner)
+                            .member(newOwner)
                             .fullDomain(subDomain.getFullDomain())
                             .recordType(subDomain.getRecordType())
                             .content(subDomain.getContent())

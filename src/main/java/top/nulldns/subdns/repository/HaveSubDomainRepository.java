@@ -7,16 +7,16 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.data.domain.Page;
 import top.nulldns.subdns.config.finalconfig.Status;
 import top.nulldns.subdns.entity.HaveSubDomain;
-import top.nulldns.subdns.entity.User;
+import top.nulldns.subdns.entity.Member;
 
 import java.time.LocalDate;
 import java.util.List;
 
 public interface HaveSubDomainRepository extends JpaRepository<HaveSubDomain, Long> {
-    List<HaveSubDomain> findByUser(User user);
+    List<HaveSubDomain> findByMember(Member member);
 
-    @Query("SELECT h FROM HaveSubDomain h WHERE h.user.id = :userId GROUP BY h.fullDomain")
-    List<HaveSubDomain> findDistinctByUserId(Long userId);
+    @Query("SELECT h FROM HaveSubDomain h WHERE h.member.id = :memberId GROUP BY h.fullDomain")
+    List<HaveSubDomain> findDistinctByMemberId(Long memberId);
 
     @Query("""
     SELECT h FROM HaveSubDomain h
@@ -29,7 +29,7 @@ public interface HaveSubDomainRepository extends JpaRepository<HaveSubDomain, Lo
     
     List<HaveSubDomain> findByDomainStatus(Status status);
 
-    List<HaveSubDomain> findByUserAndFullDomain(User user, String fullDomain);
+    List<HaveSubDomain> findByMemberAndFullDomain(Member member, String fullDomain);
 
     List<HaveSubDomain> findByFullDomain(String fullDomain);
 
@@ -40,14 +40,14 @@ public interface HaveSubDomainRepository extends JpaRepository<HaveSubDomain, Lo
         """)
     List<HaveSubDomain> findByZoneIncludingFullDomain(String zone);
 
-    @Query("select count(distinct h.fullDomain) from HaveSubDomain h where h.user.id = :userId")
-    int countDistinctFullDomainByUserId(Long userId);
+    @Query("select count(distinct h.fullDomain) from HaveSubDomain h where h.member.id = :memberId")
+    int countDistinctFullDomainByMemberId(Long memberId);
 
     boolean existsByFullDomain(String fullDomain);
 
-    boolean existsByFullDomainAndUser(String fullDomain, User user);
+    boolean existsByFullDomainAndMember(String fullDomain, Member member);
 
-    HaveSubDomain findByUserAndFullDomainAndRecordType(User user, String fullDomain, String recordType);
+    HaveSubDomain findByMemberAndFullDomainAndRecordType(Member member, String fullDomain, String recordType);
 
     List<HaveSubDomain> findByFullDomainContaining(String fullDomain);
 
@@ -55,8 +55,8 @@ public interface HaveSubDomainRepository extends JpaRepository<HaveSubDomain, Lo
 
     Page<HaveSubDomain> findByFullDomainContaining(String fullDomain, Pageable pageable);
 
-    @Query("SELECT h FROM HaveSubDomain h WHERE h.user.id = :userId")
-    List<HaveSubDomain> findByUserId(@Param("userId") Long userId);
+    @Query("SELECT h FROM HaveSubDomain h WHERE h.member.id = :memberId")
+    List<HaveSubDomain> findByMemberId(@Param("memberId") Long memberId);
 
     @Query("SELECT COUNT(DISTINCT h.fullDomain) FROM HaveSubDomain h")
     long countTotalDomains();

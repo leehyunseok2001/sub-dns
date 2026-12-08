@@ -3,7 +3,7 @@ package top.nulldns.subdns.service.domain;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
-import top.nulldns.subdns.dao.Member;
+import top.nulldns.subdns.entity.Member;
 import top.nulldns.subdns.repository.MemberRepository;
 
 import java.util.List;
