@@ -78,8 +78,16 @@ async function searchDomain() {
 }
 
 async function openDomainDetail(subDomain, zone, isNew) {
-  selectedDomain = subDomain;
-  selectedZone = zone;
+  const normalizedSubDomain = subDomain ? String(subDomain).trim() : '';
+  const normalizedZone = zone ? String(zone).trim() : '';
+  selectedDomain = normalizedSubDomain;
+  selectedZone = normalizedZone;
+
+  if (!normalizedSubDomain || !normalizedZone) {
+    alert("유효하지 않은 도메인 정보입니다.");
+    location.href = '/domains';
+    return;
+  }
 
   if (isNew) {
     recordMap = {};
@@ -87,10 +95,16 @@ async function openDomainDetail(subDomain, zone, isNew) {
     return;
   }
 
-  const fullDomain = `${subDomain}.${zone}`;
-
   try {
-    const response = await fetch(`/api/get-records/${fullDomain}`);
+    const response = await fetch(
+      `/api/get-records/${encodeURIComponent(normalizedSubDomain)}/${encodeURIComponent(normalizedZone)}`
+    );
+    if (response.status === 400) {
+      alert("유효하지 않은 도메인 정보입니다.");
+      location.href = '/domains';
+      return;
+    }
+
     if (response.status === 401) {
       alert("로그인이 필요합니다.");
       location.href = '/login';

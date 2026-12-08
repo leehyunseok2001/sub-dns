@@ -7,7 +7,7 @@ import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import top.nulldns.subdns.entity.User;
-import top.nulldns.subdns.service.domain.HaveSubDomainService;
+import top.nulldns.subdns.service.domain.UserDomainService;
 import top.nulldns.subdns.service.domain.UserService;
 
 @Controller
@@ -15,7 +15,7 @@ import top.nulldns.subdns.service.domain.UserService;
 public class DomainController {
 
     private final UserService userService;
-    private final HaveSubDomainService haveSubDomainService;
+    private final UserDomainService userDomainService;
 
     @GetMapping("/domains")
     public String domains() {
@@ -38,10 +38,9 @@ public class DomainController {
             }
 
             User user = userService.getUserById(userId);
-            String fullDomain = subDomain + "." + zone;
 
-            boolean isOwner = haveSubDomainService.isOwnerOfDomain(user, fullDomain);
-            boolean canAdd = haveSubDomainService.canAddSubDomain(fullDomain);
+            boolean isOwner = userDomainService.isOwnerOfDomain(user, subDomain, zone);
+            boolean canAdd = userDomainService.canAddSubDomain(subDomain, zone);
 
             if (!isOwner && !canAdd) {
                 return "redirect:/domains";
