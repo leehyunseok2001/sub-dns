@@ -115,7 +115,7 @@ async function searchUsers() {
                     </div>
                     <div class="admin-item-actions" onclick="event.stopPropagation()">
                         <button class="btn-admin" onclick="toggleBan(${user.id}, ${!user.banned})">${user.banned ? '해제' : '정지'}</button>
-                        <button class="btn-admin" onclick="changeMaxRecords(${user.id}, ${user.maxRecords})">한도(${user.maxRecords})</button>
+                        <button class="btn-admin" onclick="changeMaxRecords(${user.id}, ${user.maxDomains})">한도(${user.maxDomains})</button>
                     </div>
                 </div>
                 <div id="userDomains-${user.id}" class="user-domains-container hidden"></div>
@@ -155,7 +155,7 @@ async function toggleUserDomains(userId, element) {
                 <div class="word-break-all admin-item-content">${d.content}</div>
                 <div class="admin-item-meta">만료: ${d.expiryDate} | 상태: ${d.domainStatus}</div>
                 <div class="admin-item-actions admin-item-actions-sm">
-                    <button class="btn-admin btn-sm btn-cancel" onclick="deleteDomain('${d.fullDomain}', () => toggleUserDomains(${userId}, null))">삭제</button>
+                    <button class="btn-admin btn-sm btn-cancel" onclick="deleteDomain(${d.id}, '${d.fullDomain}', () => toggleUserDomains(${userId}, null))">삭제</button>
                     <button class="btn-admin btn-sm" onclick="changeExpiryDate(${d.id}, '${d.expiryDate}', () => toggleUserDomains(${userId}, null))">만료일</button>
                 </div>
             `;
@@ -230,8 +230,8 @@ async function searchDomains(page = 0) {
                 <div class="word-break-all admin-item-content-list">${d.content}</div>
                 <div class="admin-item-meta-list">소유자 ID: ${d.userId} (${d.providerId}) | 만료: ${d.expiryDate}</div>
                 <div class="admin-item-actions">
-                    <button class="btn-admin btn-cancel" onclick="deleteDomain('${d.fullDomain}', () => searchDomains(currentDomainPage))">강제삭제</button>
-                    <button class="btn-admin" onclick="transferDomain('${d.fullDomain}', () => searchDomains(currentDomainPage))">소유권이전</button>
+                    <button class="btn-admin btn-cancel" onclick="deleteDomain(${d.id}, '${d.fullDomain}', () => searchDomains(currentDomainPage))">강제삭제</button>
+                    <button class="btn-admin" onclick="transferDomain(${d.id}, '${d.fullDomain}', () => searchDomains(currentDomainPage))">소유권이전</button>
                     <button class="btn-admin" onclick="changeExpiryDate(${d.id}, '${d.expiryDate}', () => searchDomains(currentDomainPage))">만료일</button>
                 </div>
             `;
@@ -293,13 +293,13 @@ async function changeExpiryDate(domainId, current, onDone) {
     });
 }
 
-async function deleteDomain(fullDomain, onDone) {
+async function deleteDomain(domainId, fullDomain, onDone) {
     openModal({
         title: '도메인 삭제',
         message: `'${fullDomain}' 도메인을 즉시 삭제하시겠습니까?`,
         onConfirm: async () => {
             try {
-                await apiFetch(`/admin/domains?fullDomain=${encodeURIComponent(fullDomain)}`, { method: 'DELETE' });
+                await apiFetch(`/admin/domains/${encodeURIComponent(domainId)}`, { method: 'DELETE' });
                 if (onDone) onDone();
                 else searchDomains(currentDomainPage);
             } catch (e) {}
@@ -307,15 +307,19 @@ async function deleteDomain(fullDomain, onDone) {
     });
 }
 
-async function transferDomain(fullDomain, onDone) {
+async function transferDomain(domainId, fullDomain, onDone) {
     openModal({
         title: '소유권 이전',
-        message: '이전할 새로운 User ID를 입력하세요.',
+        message: `'${fullDomain}' 도메인을 이전할 새로운 User ID를 입력하세요.`,
         inputPlaceholder: 'User ID',
         onConfirm: async (newId) => {
-            if (!newId) return;
+            const trimmedId = newId ? String(newId).trim() : '';
+            if (!/^\d+$/.test(trimmedId)) {
+                alert('올바른 숫자 User ID를 입력하세요.');
+                return;
+            }
             try {
-                await apiFetch(`/admin/domains/transfer?fullDomain=${encodeURIComponent(fullDomain)}&newUserId=${newId}`, { method: 'POST' });
+                await apiFetch(`/admin/domains/${encodeURIComponent(domainId)}/transfer?newUserId=${encodeURIComponent(trimmedId)}`, { method: 'POST' });
                 if (onDone) onDone();
                 else searchDomains(currentDomainPage);
             } catch (e) {}

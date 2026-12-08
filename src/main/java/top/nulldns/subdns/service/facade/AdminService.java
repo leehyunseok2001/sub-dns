@@ -6,43 +6,51 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import top.nulldns.subdns.entity.HaveSubDomain;
-import top.nulldns.subdns.entity.User;
 import top.nulldns.subdns.dto.AdminDomainDto;
 import top.nulldns.subdns.dto.AdminUserDto;
-import top.nulldns.subdns.repository.HaveSubDomainRepository;
-import top.nulldns.subdns.service.domain.HaveSubDomainService;
+import top.nulldns.subdns.dto.PDNSDto;
+import top.nulldns.subdns.entity.DomainRecord;
+import top.nulldns.subdns.entity.User;
+import top.nulldns.subdns.entity.UserDomain;
+import top.nulldns.subdns.repository.DomainRecordRepository;
+import top.nulldns.subdns.repository.UserDomainRepository;
+import top.nulldns.subdns.service.domain.DomainRecordService;
+import top.nulldns.subdns.service.domain.UserDomainService;
 import top.nulldns.subdns.service.domain.UserService;
+import top.nulldns.subdns.service.infra.LockService;
 
 import java.time.LocalDate;
 import java.util.*;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
 @Slf4j
 @Transactional(readOnly = true)
 public class AdminService {
-    private final HaveSubDomainService haveSubDomainService;
+    private final UserDomainService userDomainService;
+    private final DomainRecordService domainRecordService;
     private final UserService userService;
     private final PDNSService pdnsService;
-    private final HaveSubDomainRepository haveSubDomainRepository;
-    private final top.nulldns.subdns.service.infra.LockService lockService;
+    private final UserDomainRepository userDomainRepository;
+    private final DomainRecordRepository domainRecordRepository;
+    private final LockService lockService;
 
     // --- 통계 ---
     public Map<String, Object> getStatistics() {
         Map<String, Object> stats = new HashMap<>();
         stats.put("totalUsers", userService.getTotalCount());
         stats.put("bannedUsers", userService.getBannedCount());
-        stats.put("totalDomains", haveSubDomainService.getTotalDomainCount());
+        stats.put("totalDomains", userDomainService.getTotalDomainCount());
         stats.put("zones", pdnsService.getCachedZoneNames().size());
-        
-        List<Object[]> recordStats = haveSubDomainService.getRecordTypeStats();
+
+        List<Object[]> recordStats = domainRecordService.getRecordTypeStats();
         Map<String, Long> recordTypeCounts = new HashMap<>();
         for (Object[] row : recordStats) {
             recordTypeCounts.put((String) row[0], (Long) row[1]);
         }
         stats.put("recordTypeStats", recordTypeCounts);
-        
+
         return stats;
     }
 
@@ -76,97 +84,102 @@ public class AdminService {
 
     // --- 도메인 관리 ---
     public Page<AdminDomainDto> searchDomainsPaged(String query, Pageable pageable) {
-        Page<HaveSubDomain> domains;
+        Page<UserDomain> domains;
         if (query == null || query.isBlank()) {
-            domains = haveSubDomainRepository.findAll(pageable);
+            domains = userDomainRepository.findAll(pageable);
         } else {
-            domains = haveSubDomainRepository.findByFullDomainContaining(query, pageable);
+            domains = userDomainRepository.searchByFullDomain(query.trim(), pageable);
         }
 
-        return domains.map(d -> new AdminDomainDto(
-                d.getId(),
-                d.getUser().getId(),
-                d.getUser().getProviderId(),
-                d.getFullDomain(),
-                d.getRecordType(),
-                d.getContent(),
-                d.getExpiryDate(),
-                d.getDomainStatus()
-        ));
+        Map<Long, List<DomainRecord>> recordsMap = fetchRecordsGroupedByDomainId(domains.getContent());
+        return domains.map(d -> AdminDomainDto.from(d, recordsMap.getOrDefault(d.getId(), List.of())));
     }
 
     public List<AdminDomainDto> getDomainsByUser(Long userId) {
-        return haveSubDomainRepository.findByUserId(userId).stream()
-                .map(d -> new AdminDomainDto(
-                        d.getId(),
-                        d.getUser().getId(),
-                        d.getUser().getProviderId(),
-                        d.getFullDomain(),
-                        d.getRecordType(),
-                        d.getContent(),
-                        d.getExpiryDate(),
-                        d.getDomainStatus()
-                ))
-                .toList();
+        List<UserDomain> userDomains = userDomainRepository.findByUserId(userId);
+        return toPerRecordDtos(userDomains);
     }
 
     @Transactional
     public void updateExpiryDate(Long domainId, LocalDate newExpiryDate) {
-        HaveSubDomain domain = haveSubDomainRepository.findById(domainId)
-                .orElseThrow(() -> new NoSuchElementException("존재하지 않는 도메인입니다."));
-        
-        haveSubDomainRepository.save(HaveSubDomain.builder()
-                .id(domain.getId())
-                .user(domain.getUser())
-                .fullDomain(domain.getFullDomain())
-                .recordType(domain.getRecordType())
-                .content(domain.getContent())
-                .expiryDate(newExpiryDate)
-                .domainStatus(domain.getDomainStatus())
-                .build());
+        userDomainService.updateExpiryDate(domainId, newExpiryDate);
     }
 
     public List<AdminDomainDto> searchDomains(String query) {
-        List<HaveSubDomain> domains;
+        List<UserDomain> domains;
         if (query == null || query.isBlank()) {
-            domains = haveSubDomainService.getAllSubDomains();
+            domains = userDomainService.getAllDomains();
         } else {
-            domains = haveSubDomainService.searchSubDomains(query);
+            domains = userDomainRepository.searchByFullDomain(query.trim());
         }
 
-        return domains.stream()
-                .map(d -> new AdminDomainDto(
-                        d.getId(),
-                        d.getUser().getId(),
-                        d.getUser().getProviderId(),
-                        d.getFullDomain(),
-                        d.getRecordType(),
-                        d.getContent(),
-                        d.getExpiryDate(),
-                        d.getDomainStatus()
-                ))
+        return toPerRecordDtos(domains);
+    }
+
+    private Map<Long, List<DomainRecord>> fetchRecordsGroupedByDomainId(List<UserDomain> domains) {
+        if (domains.isEmpty()) {
+            return Map.of();
+        }
+        List<Long> domainIds = domains.stream()
+                .map(UserDomain::getId)
                 .toList();
+        return domainRecordRepository.findByUserDomainIdIn(domainIds).stream()
+                .collect(Collectors.groupingBy(r -> r.getUserDomain().getId()));
+    }
+
+    private List<AdminDomainDto> toPerRecordDtos(List<UserDomain> domains) {
+        Map<Long, List<DomainRecord>> recordsMap = fetchRecordsGroupedByDomainId(domains);
+        List<AdminDomainDto> result = new ArrayList<>();
+        for (UserDomain d : domains) {
+            List<DomainRecord> records = recordsMap.getOrDefault(d.getId(), List.of());
+            if (records.isEmpty()) {
+                result.add(AdminDomainDto.from(d));
+            } else {
+                for (DomainRecord r : records) {
+                    result.add(AdminDomainDto.from(d, r));
+                }
+            }
+        }
+        return result;
+    }
+
+    private String buildDomainLockKey(UserDomain domain) {
+        String label = domain.getLabel().trim().toLowerCase();
+        String zone = domain.getZone().trim().toLowerCase();
+        return "pdns:" + label + "." + zone;
     }
 
     @Transactional
-    public void transferDomainOwnership(String fullDomain, Long newUserId) {
-        String lockKey = "pdns:" + fullDomain;
+    public void transferDomainOwnership(Long domainId, Long newUserId) {
+        Optional<UserDomain> domainOpt = userDomainRepository.findById(domainId);
+        if (domainOpt.isEmpty()) {
+            return;
+        }
+
+        String lockKey = buildDomainLockKey(domainOpt.get());
         String lockValue = lockService.lock(lockKey);
         try {
             User newOwner = userService.getUserById(newUserId);
-            haveSubDomainService.transferOwnership(fullDomain, newOwner);
+            userDomainRepository.findById(domainId).ifPresent(target ->
+                    userDomainService.transferOwnership(target.getLabel(), target.getZone(), newOwner)
+            );
         } finally {
             lockService.unlock(lockKey, lockValue);
         }
     }
 
     @Transactional
-    public void deleteDomainForce(String fullDomain) {
-        String lockKey = "pdns:" + fullDomain;
+    public void deleteDomainForce(Long domainId) {
+        Optional<UserDomain> domainOpt = userDomainRepository.findById(domainId);
+        if (domainOpt.isEmpty()) {
+            return;
+        }
+
+        String lockKey = buildDomainLockKey(domainOpt.get());
         String lockValue = lockService.lock(lockKey);
         try {
-            List<HaveSubDomain> targets = haveSubDomainService.getUserSubDomainsByFullDomain(null, fullDomain);
-            pdnsService.deleteSubRecords(targets);
+            userDomainRepository.findById(domainId)
+                    .ifPresent(target -> pdnsService.deleteUserDomains(List.of(target)));
         } finally {
             lockService.unlock(lockKey, lockValue);
         }
@@ -177,20 +190,21 @@ public class AdminService {
         pdnsService.createZone(zone);
     }
 
+    @Transactional
     public boolean deleteEndsWithZone(String zone) {
         if (zone == null || zone.isBlank()) {
             return false;
         }
 
-        List<HaveSubDomain> haveSubDomains = haveSubDomainService.getSubDomainsByZone(zone);
-        haveSubDomainService.setDeletePending(haveSubDomains);
-        pdnsService.deleteZone(zone); // 존 날리면 레코드도 다 날라감 (테이블 삭제)
-        haveSubDomainService.deleteSubDomains(haveSubDomains); // HaveSubDomain 테이블에서 따로 삭제
+        List<UserDomain> userDomains = userDomainService.getDomainsByZone(zone);
+        userDomainService.setDeletePending(userDomains);
+        pdnsService.deleteZone(zone); // 존 삭제 시 레코드도 전체 삭제
+        userDomainService.deleteUserDomains(userDomains); // UserDomain 및 연관 DomainRecord 삭제
 
         return true;
     }
 
-    public Set<top.nulldns.subdns.dto.PDNSDto.ZoneName> getZones() {
+    public Set<PDNSDto.ZoneName> getZones() {
         return pdnsService.getCachedZoneNames();
     }
 }

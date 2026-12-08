@@ -74,15 +74,15 @@ public class AdminRestController {
         return ResponseEntity.ok().build();
     }
 
-    @PostMapping("/domains/transfer")
-    public ResponseEntity<Void> transferDomain(@RequestParam String fullDomain, @RequestParam Long newUserId) {
-        adminService.transferDomainOwnership(fullDomain, newUserId);
+    @PostMapping("/domains/{domainId}/transfer")
+    public ResponseEntity<Void> transferDomain(@PathVariable Long domainId, @RequestParam Long newUserId) {
+        adminService.transferDomainOwnership(domainId, newUserId);
         return ResponseEntity.ok().build();
     }
 
-    @DeleteMapping("/domains")
-    public ResponseEntity<Void> deleteDomain(@RequestParam String fullDomain) {
-        adminService.deleteDomainForce(fullDomain);
+    @DeleteMapping("/domains/{domainId}")
+    public ResponseEntity<Void> deleteDomain(@PathVariable Long domainId) {
+        adminService.deleteDomainForce(domainId);
         return ResponseEntity.ok().build();
     }
 
