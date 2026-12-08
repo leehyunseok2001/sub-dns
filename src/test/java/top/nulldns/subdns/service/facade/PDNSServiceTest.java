@@ -15,22 +15,27 @@ import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 import top.nulldns.subdns.config.PdnsProperties;
-import top.nulldns.subdns.entity.HaveSubDomain;
-import top.nulldns.subdns.entity.User;
+import top.nulldns.subdns.config.finalconfig.Status;
 import top.nulldns.subdns.dto.PDNSDto;
-import top.nulldns.subdns.dto.SubDomainDto;
+import top.nulldns.subdns.entity.DomainRecord;
+import top.nulldns.subdns.entity.User;
+import top.nulldns.subdns.entity.UserDomain;
 import top.nulldns.subdns.service.domain.CheckAdminService;
-import top.nulldns.subdns.service.domain.HaveSubDomainService;
+import top.nulldns.subdns.service.domain.DomainRecordService;
+import top.nulldns.subdns.service.domain.UserDomainService;
 import top.nulldns.subdns.service.domain.UserService;
 import top.nulldns.subdns.service.infra.InstanceIdProvider;
 import top.nulldns.subdns.service.infra.LockService;
 
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
@@ -45,7 +50,9 @@ class PDNSServiceTest {
     @Mock
     private UserService userService;
     @Mock
-    private HaveSubDomainService haveSubDomainService;
+    private UserDomainService userDomainService;
+    @Mock
+    private DomainRecordService domainRecordService;
     @Mock
     private CheckAdminService checkAdminService;
     @Mock
@@ -69,7 +76,8 @@ class PDNSServiceTest {
 
         pdnsService = new PDNSService(
                 userService,
-                haveSubDomainService,
+                userDomainService,
+                domainRecordService,
                 builder,
                 checkAdminService,
                 lockService,
@@ -97,53 +105,60 @@ class PDNSServiceTest {
         Long userId = 1L;
         String subDomain = "testsub";
         String zone = "nulldns.top";
-        String fullDomain = "testsub.nulldns.top";
 
         User user = User.builder().id(userId).maxDomains(10).build();
+        UserDomain userDomain = UserDomain.builder()
+                .id(10L)
+                .user(user)
+                .label(subDomain)
+                .zone(zone)
+                .expiryDate(LocalDate.now().plusMonths(6))
+                .status(Status.ACTIVE)
+                .build();
+
         given(userService.getUserById(userId)).willReturn(user);
         given(checkAdminService.isAdmin(userId)).willReturn(false);
 
         // 기존에 A 레코드가 존재함
-        given(haveSubDomainService.getSubDomainDTOs(fullDomain)).willReturn(List.of(
-                new SubDomainDto(fullDomain, "A", "1.2.3.4")
-        ));
-        given(haveSubDomainService.isOwnerOfDomain(user, fullDomain)).willReturn(true);
-        given(haveSubDomainService.getExpiryDate(user, fullDomain)).willReturn(LocalDate.now().plusMonths(6));
+        given(domainRecordService.getRecordTypes(subDomain, zone)).willReturn(Set.of("A"));
+        given(userDomainService.isOwnerOfDomain(user, subDomain, zone)).willReturn(true);
+        given(userDomainService.getExpiryDate(user, subDomain, zone)).willReturn(LocalDate.now().plusMonths(6));
+        given(userDomainService.getUserDomain(subDomain, zone)).willReturn(Optional.of(userDomain));
 
         // 기존 A 레코드 엔티티
-        HaveSubDomain oldRecord = HaveSubDomain.builder()
+        DomainRecord oldRecord = DomainRecord.builder()
                 .id(100L)
-                .user(user)
-                .fullDomain(fullDomain)
+                .userDomain(userDomain)
                 .recordType("A")
                 .content("1.2.3.4")
-                .expiryDate(LocalDate.now().plusMonths(6))
+                .ttl(3600)
+                .status(Status.ACTIVE)
                 .build();
-        given(haveSubDomainService.getUserSubDomainsByFullDomain(user, fullDomain)).willReturn(List.of(oldRecord));
+        given(domainRecordService.getActiveRecordsByDomain(subDomain, zone)).willReturn(List.of(oldRecord));
 
         // 신규 CNAME 엔티티
-        HaveSubDomain newCname = HaveSubDomain.builder()
+        DomainRecord newCname = DomainRecord.builder()
                 .id(200L)
-                .user(user)
-                .fullDomain(fullDomain)
+                .userDomain(userDomain)
                 .recordType("CNAME")
                 .content("target.example.com.")
-                .expiryDate(LocalDate.now().plusMonths(6))
+                .ttl(3600)
+                .status(Status.ADD_PENDING)
                 .build();
-        doReturn(newCname).when(haveSubDomainService)
-                .newHaveSubDomain(any(), any(), eq("CNAME"), any(), any());
+        given(domainRecordService.createRecord(eq(userDomain), eq("CNAME"), any(), anyInt(), eq(Status.ADD_PENDING)))
+                .willReturn(newCname);
 
         // 복원될 A 레코드 엔티티
-        HaveSubDomain restoredRecord = HaveSubDomain.builder()
+        DomainRecord restoredRecord = DomainRecord.builder()
                 .id(300L)
-                .user(user)
-                .fullDomain(fullDomain)
+                .userDomain(userDomain)
                 .recordType("A")
                 .content("1.2.3.4")
-                .expiryDate(LocalDate.now().plusMonths(6))
+                .ttl(3600)
+                .status(Status.ADD_PENDING)
                 .build();
-        doReturn(restoredRecord).when(haveSubDomainService)
-                .newHaveSubDomain(any(), any(), eq("A"), any(), any());
+        given(domainRecordService.createRecord(eq(userDomain), eq("A"), eq("1.2.3.4"), anyInt(), eq(Status.ADD_PENDING)))
+                .willReturn(restoredRecord);
 
         // 1) 기존 A 레코드 삭제 요청 (DELETE) -> 성공 응답
         mockServer.expect(requestTo("http://mock-pdns:8081/api/v1/servers/localhost/zones/nulldns.top."))
@@ -173,13 +188,13 @@ class PDNSServiceTest {
 
         // 검증:
         // 1. 기존 레코드 삭제 호출 확인
-        verify(haveSubDomainService).deleteSubDomains(List.of(oldRecord));
+        verify(domainRecordService).deleteRecords(List.of(oldRecord));
         // 2. 실패한 신규 CNAME 엔티티 삭제 확인
-        verify(haveSubDomainService).deleteSubDomains(List.of(newCname));
-        // 3. 기존 A 레코드 복원 생성 호출 확인 (newHaveSubDomain with 'A', '1.2.3.4')
-        verify(haveSubDomainService).newHaveSubDomain(eq(user), eq(fullDomain), eq("A"), eq("1.2.3.4"), any());
+        verify(domainRecordService).deleteRecord(newCname);
+        // 3. 기존 A 레코드 복원 생성 호출 확인
+        verify(domainRecordService).createRecord(eq(userDomain), eq("A"), eq("1.2.3.4"), eq(3600), eq(Status.ADD_PENDING));
         // 4. 복원된 엔티티 상태 ACTIVE 전환 확인
-        verify(haveSubDomainService).setStatusActivity(List.of(restoredRecord));
+        verify(domainRecordService).setStatusActive(List.of(restoredRecord));
     }
 
     @Test
@@ -189,41 +204,48 @@ class PDNSServiceTest {
         Long userId = 1L;
         String subDomain = "testsub";
         String zone = "nulldns.top";
-        String fullDomain = "testsub.nulldns.top";
 
         User user = User.builder().id(userId).maxDomains(10).build();
+        UserDomain userDomain = UserDomain.builder()
+                .id(10L)
+                .user(user)
+                .label(subDomain)
+                .zone(zone)
+                .expiryDate(LocalDate.now().plusMonths(6))
+                .status(Status.ACTIVE)
+                .build();
+
         given(userService.getUserById(userId)).willReturn(user);
         given(checkAdminService.isAdmin(userId)).willReturn(false);
 
         // 기존에 A 레코드가 존재함
-        given(haveSubDomainService.getSubDomainDTOs(fullDomain)).willReturn(List.of(
-                new SubDomainDto(fullDomain, "A", "1.2.3.4")
-        ));
-        given(haveSubDomainService.isOwnerOfDomain(user, fullDomain)).willReturn(true);
-        given(haveSubDomainService.getExpiryDate(user, fullDomain)).willReturn(LocalDate.now().plusMonths(6));
+        given(domainRecordService.getRecordTypes(subDomain, zone)).willReturn(Set.of("A"));
+        given(userDomainService.isOwnerOfDomain(user, subDomain, zone)).willReturn(true);
+        given(userDomainService.getExpiryDate(user, subDomain, zone)).willReturn(LocalDate.now().plusMonths(6));
+        given(userDomainService.getUserDomain(subDomain, zone)).willReturn(Optional.of(userDomain));
 
         // 기존 A 레코드 엔티티
-        HaveSubDomain oldRecord = HaveSubDomain.builder()
+        DomainRecord oldRecord = DomainRecord.builder()
                 .id(100L)
-                .user(user)
-                .fullDomain(fullDomain)
+                .userDomain(userDomain)
                 .recordType("A")
                 .content("1.2.3.4")
-                .expiryDate(LocalDate.now().plusMonths(6))
+                .ttl(3600)
+                .status(Status.ACTIVE)
                 .build();
-        given(haveSubDomainService.getUserSubDomainsByFullDomain(user, fullDomain)).willReturn(List.of(oldRecord));
+        given(domainRecordService.getActiveRecordsByDomain(subDomain, zone)).willReturn(List.of(oldRecord));
 
         // 신규 CNAME 엔티티
-        HaveSubDomain newCname = HaveSubDomain.builder()
+        DomainRecord newCname = DomainRecord.builder()
                 .id(200L)
-                .user(user)
-                .fullDomain(fullDomain)
+                .userDomain(userDomain)
                 .recordType("CNAME")
                 .content("target.example.com.")
-                .expiryDate(LocalDate.now().plusMonths(6))
+                .ttl(3600)
+                .status(Status.ADD_PENDING)
                 .build();
-        doReturn(newCname).when(haveSubDomainService)
-                .newHaveSubDomain(any(), any(), eq("CNAME"), any(), any());
+        given(domainRecordService.createRecord(eq(userDomain), eq("CNAME"), any(), anyInt(), eq(Status.ADD_PENDING)))
+                .willReturn(newCname);
 
         // 1) 기존 A 레코드 삭제 요청 (DELETE) -> 성공 응답
         mockServer.expect(requestTo("http://mock-pdns:8081/api/v1/servers/localhost/zones/nulldns.top."))
@@ -246,10 +268,542 @@ class PDNSServiceTest {
 
         // then 검증:
         // 1. 기존 레코드 삭제 호출 확인
-        verify(haveSubDomainService).deleteSubDomains(List.of(oldRecord));
+        verify(domainRecordService).deleteRecords(List.of(oldRecord));
         // 2. 신규 CNAME 엔티티 ACTIVE 확정 확인
-        verify(haveSubDomainService).setStatusActivity(newCname);
-        // 3. 복원 로직(newHaveSubDomain with 'A')은 절대 호출되지 않았어야 함
-        verify(haveSubDomainService, never()).newHaveSubDomain(eq(user), eq(fullDomain), eq("A"), any(), any());
+        verify(domainRecordService).setStatusActive(newCname);
+        // 3. 복원 로직은 절대 호출되지 않았어야 함
+        verify(domainRecordService, never()).createRecord(eq(userDomain), eq("A"), any(), anyInt(), any());
+    }
+
+    @Test
+    @DisplayName("Issue 3: 레코드가 0개인 고아 UserDomain이 존재할 때 타인이 addRecord 호출 시 isNewDomain=false로 판단해 SecurityException을 던진다")
+    void addRecord_WhenOrphanUserDomainExists_ChecksOwnershipAndThrowsSecurityException() {
+        // given
+        Long attackerId = 2L;
+        User attacker = User.builder().id(attackerId).maxDomains(10).build();
+        User owner = User.builder().id(1L).maxDomains(10).build();
+        UserDomain orphanDomain = UserDomain.builder()
+                .id(55L)
+                .user(owner)
+                .label("orphan")
+                .zone("nulldns.top")
+                .expiryDate(LocalDate.now().plusMonths(6))
+                .status(Status.ACTIVE)
+                .build();
+
+        given(userService.getUserById(attackerId)).willReturn(attacker);
+        given(checkAdminService.isAdmin(attackerId)).willReturn(false);
+        given(userDomainService.getUserDomain("orphan", "nulldns.top")).willReturn(Optional.of(orphanDomain));
+        given(domainRecordService.getRecordTypes("orphan", "nulldns.top")).willReturn(Set.of());
+        given(userDomainService.isOwnerOfDomain(attacker, "orphan", "nulldns.top")).willReturn(false);
+
+        // when & then
+        assertThatThrownBy(() -> pdnsService.addRecord("orphan", "nulldns.top", "A", "1.2.3.4", attackerId))
+                .isInstanceOf(SecurityException.class);
+        verify(userDomainService, never()).createUserDomain(any(), anyString(), anyString(), any(), any());
+    }
+
+    @Test
+    @DisplayName("Issue 3: 레코드가 0개인 ADD_PENDING 소유 UserDomain에 addRecord 성공 시 기존 도메인을 재사용하고 ACTIVE로 복구한다")
+    void addRecord_WhenExistingNonActiveOrphanDomainOwnedByUser_ReusesAndActivatesDomain() {
+        // given
+        Long userId = 1L;
+        User owner = User.builder().id(userId).maxDomains(10).build();
+        UserDomain orphanDomain = UserDomain.builder()
+                .id(55L)
+                .user(owner)
+                .label("orphan")
+                .zone("nulldns.top")
+                .expiryDate(LocalDate.now().plusMonths(6))
+                .status(Status.ADD_PENDING)
+                .build();
+
+        DomainRecord newA = DomainRecord.builder()
+                .id(201L)
+                .userDomain(orphanDomain)
+                .recordType("A")
+                .content("1.2.3.4")
+                .ttl(3600)
+                .status(Status.ADD_PENDING)
+                .build();
+
+        given(userService.getUserById(userId)).willReturn(owner);
+        given(checkAdminService.isAdmin(userId)).willReturn(false);
+        given(userDomainService.getUserDomain("orphan", "nulldns.top")).willReturn(Optional.of(orphanDomain));
+        given(domainRecordService.getRecordTypes("orphan", "nulldns.top")).willReturn(Set.of());
+        given(userDomainService.isOwnerOfDomain(owner, "orphan", "nulldns.top")).willReturn(true);
+        given(domainRecordService.createRecord(eq(orphanDomain), eq("A"), eq("1.2.3.4"), eq(3600), eq(Status.ADD_PENDING)))
+                .willReturn(newA);
+
+        mockServer.expect(requestTo("http://mock-pdns:8081/api/v1/servers/localhost/zones/nulldns.top."))
+                .andExpect(method(HttpMethod.PATCH))
+                .andRespond(withStatus(HttpStatus.NO_CONTENT));
+        mockServer.expect(requestTo("http://mock-pdns:8081/api/v1/servers/localhost/zones/nulldns.top./notify"))
+                .andExpect(method(HttpMethod.PUT))
+                .andRespond(withStatus(HttpStatus.OK));
+
+        // when
+        pdnsService.addRecord("orphan", "nulldns.top", "A", "1.2.3.4", userId);
+
+        // then
+        verify(userDomainService, never()).createUserDomain(any(), anyString(), anyString(), any(), any());
+        verify(domainRecordService).setStatusActive(newA);
+        verify(userDomainService).setStatusActive(orphanDomain);
+    }
+
+    @Test
+    @DisplayName("Issue 3: modifyPendingRecords(DELETE_PENDING) 후 해당 UserDomain에 남은 레코드가 0개면 고아 UserDomain도 삭제한다")
+    void modifyPendingRecords_DeleteAction_DeletesOrphanUserDomainWhenNoRecordsRemain() {
+        // given
+        UserDomain domain = UserDomain.builder()
+                .id(77L)
+                .label("cleanup")
+                .zone("nulldns.top")
+                .status(Status.DELETE_PENDING)
+                .build();
+        DomainRecord record = DomainRecord.builder()
+                .id(701L)
+                .userDomain(domain)
+                .recordType("A")
+                .content("1.2.3.4")
+                .status(Status.DELETE_PENDING)
+                .build();
+
+        mockServer.expect(requestTo("http://mock-pdns:8081/api/v1/servers/localhost/zones/nulldns.top."))
+                .andExpect(method(HttpMethod.PATCH))
+                .andRespond(withStatus(HttpStatus.NO_CONTENT));
+        mockServer.expect(requestTo("http://mock-pdns:8081/api/v1/servers/localhost/zones/nulldns.top./notify"))
+                .andExpect(method(HttpMethod.PUT))
+                .andRespond(withStatus(HttpStatus.OK));
+
+        given(domainRecordService.getRecordsByDomain(domain)).willReturn(List.of());
+
+        // when
+        pdnsService.modifyPendingRecords(List.of(record), Status.DELETE_PENDING);
+
+        // then
+        verify(domainRecordService).deleteRecords(List.of(record));
+        verify(userDomainService).deleteUserDomain(domain);
+    }
+
+    @Test
+    @DisplayName("Issue 3: modifyPendingRecords(DELETE_PENDING) 후 다른 레코드가 남아있으면 UserDomain은 유지한다")
+    void modifyPendingRecords_DeleteAction_KeepsUserDomainWhenOtherRecordsRemain() {
+        // given
+        UserDomain domain = UserDomain.builder()
+                .id(78L)
+                .label("keep")
+                .zone("nulldns.top")
+                .status(Status.ACTIVE)
+                .build();
+        DomainRecord deletedRecord = DomainRecord.builder()
+                .id(702L)
+                .userDomain(domain)
+                .recordType("A")
+                .content("1.2.3.4")
+                .status(Status.DELETE_PENDING)
+                .build();
+        DomainRecord remainingRecord = DomainRecord.builder()
+                .id(703L)
+                .userDomain(domain)
+                .recordType("TXT")
+                .content("\"v=1\"")
+                .status(Status.ACTIVE)
+                .build();
+
+        mockServer.expect(requestTo("http://mock-pdns:8081/api/v1/servers/localhost/zones/nulldns.top."))
+                .andExpect(method(HttpMethod.PATCH))
+                .andRespond(withStatus(HttpStatus.NO_CONTENT));
+        mockServer.expect(requestTo("http://mock-pdns:8081/api/v1/servers/localhost/zones/nulldns.top./notify"))
+                .andExpect(method(HttpMethod.PUT))
+                .andRespond(withStatus(HttpStatus.OK));
+
+        given(domainRecordService.getRecordsByDomain(domain)).willReturn(List.of(remainingRecord));
+
+        // when
+        pdnsService.modifyPendingRecords(List.of(deletedRecord), Status.DELETE_PENDING);
+
+        // then
+        verify(domainRecordService).deleteRecords(List.of(deletedRecord));
+        verify(userDomainService, never()).deleteUserDomain(any());
+    }
+
+    @Test
+    @DisplayName("Issue 4: deleteUserDomains에서 PDNS 삭제 실패 시 DB 레코드와 도메인을 삭제하지 않고 빈 리스트를 반환한다")
+    void deleteUserDomains_WhenPdnsFails_DoesNotDeleteRecordsOrUserDomainAndReturnsEmpty() {
+        // given
+        UserDomain domain = UserDomain.builder()
+                .id(88L)
+                .label("fail")
+                .zone("nulldns.top")
+                .status(Status.ACTIVE)
+                .build();
+        DomainRecord record = DomainRecord.builder()
+                .id(801L)
+                .userDomain(domain)
+                .recordType("A")
+                .content("1.2.3.4")
+                .status(Status.ACTIVE)
+                .build();
+
+        given(domainRecordService.getRecordsByDomain(domain)).willReturn(List.of(record));
+
+        mockServer.expect(requestTo("http://mock-pdns:8081/api/v1/servers/localhost/zones/nulldns.top."))
+                .andExpect(method(HttpMethod.PATCH))
+                .andRespond(withStatus(HttpStatus.INTERNAL_SERVER_ERROR));
+
+        // when
+        List<UserDomain> result = pdnsService.deleteUserDomains(List.of(domain));
+
+        // then
+        assertThat(result).isEmpty();
+        verify(userDomainService).setDeletePending(List.of(domain));
+        verify(domainRecordService).setDeletePending(List.of(record));
+        verify(domainRecordService, never()).deleteRecords(any());
+        verify(userDomainService, never()).deleteUserDomains(any());
+    }
+
+    @Test
+    @DisplayName("Issue 4: deleteUserDomains에서 일부 존만 PDNS 삭제 성공 시 성공한 도메인만 삭제 및 반환한다")
+    void deleteUserDomains_PartialZoneFailure_DeletesOnlySucceededDomainAndReturnsOnlySucceeded() {
+        // given
+        UserDomain successDomain = UserDomain.builder()
+                .id(89L)
+                .label("ok")
+                .zone("nulldns.top")
+                .status(Status.ACTIVE)
+                .build();
+        DomainRecord successRecord = DomainRecord.builder()
+                .id(802L)
+                .userDomain(successDomain)
+                .recordType("A")
+                .content("1.2.3.4")
+                .status(Status.ACTIVE)
+                .build();
+
+        UserDomain failDomain = UserDomain.builder()
+                .id(90L)
+                .label("bad")
+                .zone("fail.top")
+                .status(Status.ACTIVE)
+                .build();
+        DomainRecord failRecord = DomainRecord.builder()
+                .id(803L)
+                .userDomain(failDomain)
+                .recordType("A")
+                .content("5.6.7.8")
+                .status(Status.ACTIVE)
+                .build();
+
+        given(domainRecordService.getRecordsByDomain(successDomain)).willReturn(List.of(successRecord));
+        given(domainRecordService.getRecordsByDomain(failDomain)).willReturn(List.of(failRecord));
+
+        mockServer.expect(requestTo("http://mock-pdns:8081/api/v1/servers/localhost/zones/nulldns.top."))
+                .andExpect(method(HttpMethod.PATCH))
+                .andRespond(withStatus(HttpStatus.NO_CONTENT));
+        mockServer.expect(requestTo("http://mock-pdns:8081/api/v1/servers/localhost/zones/nulldns.top./notify"))
+                .andExpect(method(HttpMethod.PUT))
+                .andRespond(withStatus(HttpStatus.OK));
+
+        mockServer.expect(requestTo("http://mock-pdns:8081/api/v1/servers/localhost/zones/fail.top."))
+                .andExpect(method(HttpMethod.PATCH))
+                .andRespond(withStatus(HttpStatus.INTERNAL_SERVER_ERROR));
+
+        // when
+        List<UserDomain> result = pdnsService.deleteUserDomains(List.of(successDomain, failDomain));
+
+        // then
+        assertThat(result).containsExactly(successDomain);
+        verify(userDomainService).deleteUserDomains(List.of(successDomain));
+        verify(domainRecordService, never()).deleteRecords(List.of(failRecord));
+    }
+
+    @Test
+    @DisplayName("Issue 4: 레코드가 0개인 UserDomain은 PDNS 호출 없이 삭제되고 결과에 포함된다")
+    void deleteUserDomains_DomainWithZeroRecords_DeletesAndReturnsDomain() {
+        // given
+        UserDomain emptyDomain = UserDomain.builder()
+                .id(91L)
+                .label("empty")
+                .zone("nulldns.top")
+                .status(Status.DELETE_PENDING)
+                .build();
+
+        given(domainRecordService.getRecordsByDomain(emptyDomain)).willReturn(List.of());
+
+        // when
+        List<UserDomain> result = pdnsService.deleteUserDomains(List.of(emptyDomain));
+
+        // then
+        assertThat(result).containsExactly(emptyDomain);
+        verify(userDomainService).deleteUserDomains(List.of(emptyDomain));
+    }
+
+    @Test
+    @DisplayName("BUG-S2-03: addRecord에 null 또는 blank 파라미터 전달 시 락 획득 전 IllegalArgumentException을 던진다")
+    void addRecord_NullOrBlankParams_ThrowsIllegalArgumentException() {
+        assertThatThrownBy(() -> pdnsService.addRecord(null, "nulldns.top", "A", "1.2.3.4", 1L))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> pdnsService.addRecord("sub", "  ", "A", "1.2.3.4", 1L))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> pdnsService.addRecord("sub", "nulldns.top", null, "1.2.3.4", 1L))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> pdnsService.addRecord("sub", "nulldns.top", "A", null, 1L))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> pdnsService.addRecord("sub", "nulldns.top", "A", "1.2.3.4", null))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        verify(lockService, never()).lock(anyString());
+    }
+
+    @Test
+    @DisplayName("BUG-S2-03: DELETE_PENDING 상태의 소유 도메인에 addRecord 호출 시 IllegalStateException으로 차단한다")
+    void addRecord_DeletePendingDomain_ThrowsIllegalStateException() {
+        Long userId = 1L;
+        User owner = User.builder().id(userId).maxDomains(10).build();
+        UserDomain deletingDomain = UserDomain.builder()
+                .id(56L)
+                .user(owner)
+                .label("deleting")
+                .zone("nulldns.top")
+                .expiryDate(LocalDate.now().plusMonths(6))
+                .status(Status.DELETE_PENDING)
+                .build();
+
+        given(userService.getUserById(userId)).willReturn(owner);
+        given(checkAdminService.isAdmin(userId)).willReturn(false);
+        given(userDomainService.getUserDomain("deleting", "nulldns.top")).willReturn(Optional.of(deletingDomain));
+        given(domainRecordService.getRecordTypes("deleting", "nulldns.top")).willReturn(Set.of());
+        given(userDomainService.isOwnerOfDomain(owner, "deleting", "nulldns.top")).willReturn(true);
+
+        assertThatThrownBy(() -> pdnsService.addRecord("deleting", "nulldns.top", "A", "1.2.3.4", userId))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("삭제 대기 중인 도메인");
+
+        verify(domainRecordService, never()).createRecord(any(), anyString(), anyString(), anyInt(), any());
+        verify(userDomainService, never()).setStatusActive(any(UserDomain.class));
+    }
+
+    @Test
+    @DisplayName("BUG-S2-03: CNAME 전환 중 기존 레코드 PDNS 삭제 실패 시 CNAME 생성을 중단하고 기존 레코드 상태를 원복한다")
+    void addRecord_CnameCoexistDeleteFails_RestoresOriginalStatusAndAborts() {
+        Long userId = 1L;
+        User owner = User.builder().id(userId).maxDomains(10).build();
+        UserDomain domain = UserDomain.builder()
+                .id(57L)
+                .user(owner)
+                .label("cnametest")
+                .zone("nulldns.top")
+                .expiryDate(LocalDate.now().plusMonths(6))
+                .status(Status.ACTIVE)
+                .build();
+        DomainRecord existingA = DomainRecord.builder()
+                .id(570L)
+                .userDomain(domain)
+                .recordType("A")
+                .content("1.2.3.4")
+                .ttl(3600)
+                .status(Status.ACTIVE)
+                .build();
+
+        given(userService.getUserById(userId)).willReturn(owner);
+        given(checkAdminService.isAdmin(userId)).willReturn(false);
+        given(userDomainService.getUserDomain("cnametest", "nulldns.top")).willReturn(Optional.of(domain));
+        given(domainRecordService.getRecordTypes("cnametest", "nulldns.top")).willReturn(Set.of("A"));
+        given(userDomainService.isOwnerOfDomain(owner, "cnametest", "nulldns.top")).willReturn(true);
+        given(domainRecordService.getActiveRecordsByDomain("cnametest", "nulldns.top")).willReturn(List.of(existingA));
+
+        mockServer.expect(requestTo("http://mock-pdns:8081/api/v1/servers/localhost/zones/nulldns.top."))
+                .andExpect(method(HttpMethod.PATCH))
+                .andRespond(withStatus(HttpStatus.INTERNAL_SERVER_ERROR));
+
+        assertThatThrownBy(() -> pdnsService.addRecord("cnametest", "nulldns.top", "CNAME", "target.example.com", userId))
+                .isInstanceOf(RuntimeException.class)
+                .hasMessageContaining("기존 레코드 삭제에 실패");
+
+        verify(domainRecordService).updateStatus(existingA, Status.ACTIVE);
+        verify(domainRecordService, never()).deleteRecords(any());
+        verify(domainRecordService, never()).createRecord(any(), anyString(), anyString(), anyInt(), any());
+    }
+
+    @Test
+    @DisplayName("BUG-S2-03: 기존 미반영(ADD_PENDING) 레코드 수정 중 PDNS 실패 시 이전 내용과 이전 상태(ADD_PENDING)를 복원한다")
+    void addRecord_ContentUpdateFails_RestoresPreviousPendingStatus() {
+        Long userId = 1L;
+        User owner = User.builder().id(userId).maxDomains(10).build();
+        UserDomain domain = UserDomain.builder()
+                .id(58L)
+                .user(owner)
+                .label("updtest")
+                .zone("nulldns.top")
+                .expiryDate(LocalDate.now().plusMonths(6))
+                .status(Status.ADD_PENDING)
+                .build();
+        DomainRecord pendingA = DomainRecord.builder()
+                .id(580L)
+                .userDomain(domain)
+                .recordType("A")
+                .content("1.1.1.1")
+                .ttl(3600)
+                .status(Status.ADD_PENDING)
+                .build();
+
+        given(userService.getUserById(userId)).willReturn(owner);
+        given(checkAdminService.isAdmin(userId)).willReturn(false);
+        given(userDomainService.getUserDomain("updtest", "nulldns.top")).willReturn(Optional.of(domain));
+        given(domainRecordService.getRecordTypes("updtest", "nulldns.top")).willReturn(Set.of("A"));
+        given(userDomainService.isOwnerOfDomain(owner, "updtest", "nulldns.top")).willReturn(true);
+        given(domainRecordService.getRecord(domain, "A")).willReturn(Optional.of(pendingA));
+
+        mockServer.expect(requestTo("http://mock-pdns:8081/api/v1/servers/localhost/zones/nulldns.top."))
+                .andExpect(method(HttpMethod.PATCH))
+                .andRespond(withStatus(HttpStatus.INTERNAL_SERVER_ERROR));
+
+        assertThatThrownBy(() -> pdnsService.addRecord("updtest", "nulldns.top", "A", "2.2.2.2", userId))
+                .isInstanceOf(RuntimeException.class)
+                .hasMessageContaining("PowerDNS 레코드 반영에 실패했습니다.");
+
+        verify(domainRecordService).updateContentAndStatus(pendingA, "1.1.1.1", Status.ADD_PENDING);
+        verify(domainRecordService, never()).setStatusActive(pendingA);
+    }
+
+    @Test
+    @DisplayName("BUG-S2-03: 신규 도메인 createUserDomain 후 createRecord 실패 시 고아 UserDomain을 보상 삭제한다")
+    void addRecord_CreateRecordThrowsOnNewDomain_DeletesOrphanUserDomain() {
+        Long userId = 1L;
+        User owner = User.builder().id(userId).maxDomains(10).build();
+        UserDomain newDomain = UserDomain.builder()
+                .id(59L)
+                .user(owner)
+                .label("newsub")
+                .zone("nulldns.top")
+                .expiryDate(LocalDate.now().plusMonths(6))
+                .status(Status.ADD_PENDING)
+                .build();
+
+        given(userService.getUserById(userId)).willReturn(owner);
+        given(checkAdminService.isAdmin(userId)).willReturn(false);
+        given(userDomainService.getUserDomain("newsub", "nulldns.top")).willReturn(Optional.empty());
+        given(domainRecordService.getRecordTypes("newsub", "nulldns.top")).willReturn(Set.of());
+        given(userDomainService.getOwnedDomainCount(userId)).willReturn(0);
+        given(expirationDomainDateService.getDomainExpiryDate("nulldns.top")).willReturn(LocalDate.now().plusYears(1));
+        given(userDomainService.createUserDomain(eq(owner), eq("newsub"), eq("nulldns.top"), any(LocalDate.class), eq(Status.ADD_PENDING)))
+                .willReturn(newDomain);
+        given(domainRecordService.createRecord(eq(newDomain), eq("A"), eq("1.2.3.4"), eq(3600), eq(Status.ADD_PENDING)))
+                .willThrow(new RuntimeException("DB save error"));
+
+        assertThatThrownBy(() -> pdnsService.addRecord("newsub", "nulldns.top", "A", "1.2.3.4", userId))
+                .isInstanceOf(RuntimeException.class)
+                .hasMessageContaining("DB save error");
+
+        verify(userDomainService).deleteUserDomain(newDomain);
+    }
+
+    @Test
+    @DisplayName("BUG-S1-07: 동일 타입의 DELETE_PENDING 레코드가 존재하면 재등록을 차단하고 IllegalStateException을 던진다")
+    void addRecord_SameTypeDeletePendingRecordExists_ThrowsIllegalStateException() {
+        Long userId = 1L;
+        User owner = User.builder().id(userId).maxDomains(10).build();
+        UserDomain domain = UserDomain.builder()
+                .id(60L)
+                .user(owner)
+                .label("delrec")
+                .zone("nulldns.top")
+                .expiryDate(LocalDate.now().plusMonths(6))
+                .status(Status.ACTIVE)
+                .build();
+        DomainRecord deletePendingA = DomainRecord.builder()
+                .id(601L)
+                .userDomain(domain)
+                .recordType("A")
+                .content("1.2.3.4")
+                .status(Status.DELETE_PENDING)
+                .build();
+
+        given(userService.getUserById(userId)).willReturn(owner);
+        given(checkAdminService.isAdmin(userId)).willReturn(false);
+        given(userDomainService.getUserDomain("delrec", "nulldns.top")).willReturn(Optional.of(domain));
+        given(domainRecordService.getRecordTypes("delrec", "nulldns.top")).willReturn(Set.of());
+        given(userDomainService.isOwnerOfDomain(owner, "delrec", "nulldns.top")).willReturn(true);
+        given(domainRecordService.getRecordsByDomainAndStatus(domain, Status.DELETE_PENDING))
+                .willReturn(List.of(deletePendingA));
+
+        assertThatThrownBy(() -> pdnsService.addRecord("delrec", "nulldns.top", "A", "5.6.7.8", userId))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("삭제 대기 중인 레코드");
+
+        verify(domainRecordService, never()).createRecord(any(), anyString(), anyString(), anyInt(), any());
+    }
+
+    @Test
+    @DisplayName("BUG-S1-07: 다른 타입의 DELETE_PENDING 레코드가 존재할 때 CNAME 등록을 차단한다")
+    void addRecord_CnameWhenOtherRecordDeletePending_ThrowsIllegalStateException() {
+        Long userId = 1L;
+        User owner = User.builder().id(userId).maxDomains(10).build();
+        UserDomain domain = UserDomain.builder()
+                .id(61L)
+                .user(owner)
+                .label("delcname")
+                .zone("nulldns.top")
+                .expiryDate(LocalDate.now().plusMonths(6))
+                .status(Status.ACTIVE)
+                .build();
+        DomainRecord deletePendingA = DomainRecord.builder()
+                .id(611L)
+                .userDomain(domain)
+                .recordType("A")
+                .content("1.2.3.4")
+                .status(Status.DELETE_PENDING)
+                .build();
+
+        given(userService.getUserById(userId)).willReturn(owner);
+        given(checkAdminService.isAdmin(userId)).willReturn(false);
+        given(userDomainService.getUserDomain("delcname", "nulldns.top")).willReturn(Optional.of(domain));
+        given(domainRecordService.getRecordTypes("delcname", "nulldns.top")).willReturn(Set.of());
+        given(userDomainService.isOwnerOfDomain(owner, "delcname", "nulldns.top")).willReturn(true);
+        given(domainRecordService.getRecordsByDomainAndStatus(domain, Status.DELETE_PENDING))
+                .willReturn(List.of(deletePendingA));
+
+        assertThatThrownBy(() -> pdnsService.addRecord("delcname", "nulldns.top", "CNAME", "target.example.com", userId))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("삭제 대기 중인 레코드");
+
+        verify(domainRecordService, never()).createRecord(any(), anyString(), anyString(), anyInt(), any());
+    }
+
+    @Test
+    @DisplayName("BUG-S1-07: CNAME 레코드가 DELETE_PENDING 상태일 때 다른 타입 레코드 등록을 차단한다")
+    void addRecord_OtherTypeWhenCnameDeletePending_ThrowsIllegalStateException() {
+        Long userId = 1L;
+        User owner = User.builder().id(userId).maxDomains(10).build();
+        UserDomain domain = UserDomain.builder()
+                .id(62L)
+                .user(owner)
+                .label("delcnameother")
+                .zone("nulldns.top")
+                .expiryDate(LocalDate.now().plusMonths(6))
+                .status(Status.ACTIVE)
+                .build();
+        DomainRecord deletePendingCname = DomainRecord.builder()
+                .id(621L)
+                .userDomain(domain)
+                .recordType("CNAME")
+                .content("target.example.com.")
+                .status(Status.DELETE_PENDING)
+                .build();
+
+        given(userService.getUserById(userId)).willReturn(owner);
+        given(checkAdminService.isAdmin(userId)).willReturn(false);
+        given(userDomainService.getUserDomain("delcnameother", "nulldns.top")).willReturn(Optional.of(domain));
+        given(domainRecordService.getRecordTypes("delcnameother", "nulldns.top")).willReturn(Set.of());
+        given(userDomainService.isOwnerOfDomain(owner, "delcnameother", "nulldns.top")).willReturn(true);
+        given(domainRecordService.getRecordsByDomainAndStatus(domain, Status.DELETE_PENDING))
+                .willReturn(List.of(deletePendingCname));
+
+        assertThatThrownBy(() -> pdnsService.addRecord("delcnameother", "nulldns.top", "A", "1.2.3.4", userId))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("삭제 대기 중인 레코드");
+
+        verify(domainRecordService, never()).createRecord(any(), anyString(), anyString(), anyInt(), any());
     }
 }

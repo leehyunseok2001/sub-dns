@@ -6,21 +6,23 @@ import org.springframework.dao.ConcurrencyFailureException;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import top.nulldns.subdns.config.finalconfig.Status;
-import top.nulldns.subdns.entity.HaveSubDomain;
-import top.nulldns.subdns.service.domain.HaveSubDomainService;
+import top.nulldns.subdns.entity.DomainRecord;
+import top.nulldns.subdns.entity.UserDomain;
+import top.nulldns.subdns.service.domain.DomainRecordService;
+import top.nulldns.subdns.service.domain.UserDomainService;
 import top.nulldns.subdns.service.facade.PDNSService;
 import top.nulldns.subdns.service.infra.LockService;
 import top.nulldns.subdns.service.infra.StatusRegistryService;
 
 import java.time.LocalDate;
-import java.util.List;
-
+import java.util.*;
 
 @Component
 @AllArgsConstructor
 @Slf4j
 public class SubDNSScheduler {
-    private final HaveSubDomainService haveSubDomainService;
+    private final UserDomainService userDomainService;
+    private final DomainRecordService domainRecordService;
     private final PDNSService pdnsService;
     private final LockService lockService;
     private final StatusRegistryService statusRegistryService;
@@ -79,9 +81,13 @@ public class SubDNSScheduler {
 
         // 실제 작업 시작
         try {
-            List<HaveSubDomain> targetSubDomains = haveSubDomainService.getAvailableSubDomains(status);
-            if (!targetSubDomains.isEmpty()) {
-                pdnsService.modifyPendingRecords(targetSubDomains, status);
+            List<DomainRecord> targetRecords = domainRecordService.getRecordsByStatus(status);
+            if (!targetRecords.isEmpty()) {
+                pdnsService.modifyPendingRecords(targetRecords, status);
+            }
+
+            if (status == Status.DELETE_PENDING) {
+                cleanupDeletePendingDomains();
             }
         } finally {
             // 다음 작업을 위해 STATUS_IDX 증가시키고 LOCK 해제
@@ -102,13 +108,13 @@ public class SubDNSScheduler {
 
         LocalDate localDate = LocalDate.now();
         int deleted = 0;
-        java.util.Set<Long> attemptedIds = new java.util.HashSet<>();
+        Set<Long> attemptedIds = new HashSet<>();
 
-        while(true) {
-            List<HaveSubDomain> deleteDomains = haveSubDomainService.getExpiredSubDomains(localDate, 500);
-            List<HaveSubDomain> toProcess = new java.util.ArrayList<>();
+        while (true) {
+            List<UserDomain> deleteDomains = userDomainService.getExpiredDomains(localDate, 500);
+            List<UserDomain> toProcess = new ArrayList<>();
             
-            for (HaveSubDomain domain : deleteDomains) {
+            for (UserDomain domain : deleteDomains) {
                 if (!attemptedIds.contains(domain.getId())) {
                     toProcess.add(domain);
                     attemptedIds.add(domain.getId());
@@ -119,38 +125,66 @@ public class SubDNSScheduler {
                 break;
             }
 
-            List<HaveSubDomain> processable = new java.util.ArrayList<>();
-            java.util.Map<String, String> locks = new java.util.HashMap<>();
-
-            for (HaveSubDomain domain : toProcess) {
-                String lockKey = "pdns:" + domain.getFullDomain();
-                if (locks.containsKey(lockKey)) {
-                    processable.add(domain);
-                    continue;
-                }
-                try {
-                    String val = lockService.lock(lockKey);
-                    locks.put(lockKey, val);
-                    processable.add(domain);
-                } catch (ConcurrencyFailureException e) {
-                    // 잠겨있다면 이번 스케줄에서는 스킵 (다음에 다시 처리됨)
-                }
-            }
+            List<UserDomain> processable = new ArrayList<>();
+            Map<String, String> locks = new HashMap<>();
+            acquireDomainLocks(toProcess, processable, locks);
 
             if (processable.isEmpty()) {
                 break; // 모두 락 획득 실패 시 무한 루프 방지
             }
 
             try {
-                List<HaveSubDomain> successList = pdnsService.deleteSubRecords(processable);
+                List<UserDomain> successList = pdnsService.deleteUserDomains(processable);
                 deleted += successList.size();
             } finally {
-                for (java.util.Map.Entry<String, String> entry : locks.entrySet()) {
-                    lockService.unlock(entry.getKey(), entry.getValue());
-                }
+                releaseDomainLocks(locks);
             }
         }
 
         log.info("만료된 서브도메인 삭제 완료: {}개", deleted);
+    }
+
+    private void cleanupDeletePendingDomains() {
+        List<UserDomain> deletePendingDomains = userDomainService.getDomainsByStatus(Status.DELETE_PENDING);
+        if (deletePendingDomains.isEmpty()) {
+            return;
+        }
+
+        List<UserDomain> processable = new ArrayList<>();
+        Map<String, String> locks = new HashMap<>();
+        acquireDomainLocks(deletePendingDomains, processable, locks);
+
+        if (processable.isEmpty()) {
+            return;
+        }
+
+        try {
+            pdnsService.deleteUserDomains(processable);
+        } finally {
+            releaseDomainLocks(locks);
+        }
+    }
+
+    private void acquireDomainLocks(List<UserDomain> domains, List<UserDomain> processable, Map<String, String> locks) {
+        for (UserDomain domain : domains) {
+            String lockKey = "pdns:" + domain.getFullDomain();
+            if (locks.containsKey(lockKey)) {
+                processable.add(domain);
+                continue;
+            }
+            try {
+                String val = lockService.lock(lockKey);
+                locks.put(lockKey, val);
+                processable.add(domain);
+            } catch (ConcurrencyFailureException e) {
+                // 잠겨있다면 이번 스케줄에서는 스킵 (다음에 다시 처리됨)
+            }
+        }
+    }
+
+    private void releaseDomainLocks(Map<String, String> locks) {
+        for (Map.Entry<String, String> entry : locks.entrySet()) {
+            lockService.unlock(entry.getKey(), entry.getValue());
+        }
     }
 }
