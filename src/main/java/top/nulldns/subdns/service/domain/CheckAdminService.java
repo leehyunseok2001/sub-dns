@@ -6,7 +6,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import top.nulldns.subdns.config.finalconfig.Event;
 import top.nulldns.subdns.config.finalconfig.PubSubChannel;
 import top.nulldns.subdns.config.finalconfig.UserStatus;
@@ -72,12 +71,12 @@ public class CheckAdminService {
         }
     }
 
-    @Transactional
     public boolean removeAdminByUserId(Long userId) {
-        if (!adminRepository.existsByUserId(userId)) {
+        List<Admin> admins = adminRepository.findByUserId(userId);
+        if (admins.isEmpty()) {
             return false;
         }
-        adminRepository.deleteByUserId(userId);
+        adminRepository.deleteAll(admins);
         return true;
     }
 }

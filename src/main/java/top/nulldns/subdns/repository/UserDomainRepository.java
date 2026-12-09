@@ -18,6 +18,7 @@ public interface UserDomainRepository extends JpaRepository<UserDomain, Long> {
 
     List<UserDomain> findByUser(User user);
 
+    @EntityGraph(attributePaths = {"user"})
     @Query("SELECT u FROM UserDomain u WHERE u.user.id = :userId")
     List<UserDomain> findByUserId(@Param("userId") Long userId);
 
@@ -41,6 +42,14 @@ public interface UserDomainRepository extends JpaRepository<UserDomain, Long> {
     Page<UserDomain> findByLabelContaining(String label, Pageable pageable);
 
     List<UserDomain> findByLabelContaining(String label);
+
+    @Override
+    @EntityGraph(attributePaths = {"user"})
+    Optional<UserDomain> findById(Long id);
+
+    @Override
+    @EntityGraph(attributePaths = {"user"})
+    List<UserDomain> findAll();
 
     @Override
     @EntityGraph(attributePaths = {"user"})

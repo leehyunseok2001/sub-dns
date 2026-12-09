@@ -5,7 +5,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import top.nulldns.subdns.config.finalconfig.Status;
+import top.nulldns.subdns.config.finalconfig.UserStatus;
 import top.nulldns.subdns.dto.AdminDomainDto;
 import top.nulldns.subdns.dto.AdminUserDto;
 import top.nulldns.subdns.dto.PDNSDto;
@@ -26,8 +27,9 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 @Slf4j
-@Transactional(readOnly = true)
 public class AdminService {
+    private static final String LOCK_KEY_PREFIX = "pdns:";
+
     private final UserDomainService userDomainService;
     private final DomainRecordService domainRecordService;
     private final UserService userService;
@@ -72,12 +74,10 @@ public class AdminService {
                 .toList();
     }
 
-    @Transactional
     public void setUserBanned(Long userId, boolean banned) {
         userService.setBanned(userId, banned);
     }
 
-    @Transactional
     public void updateUserMaxDomains(Long userId, int maxDomains) {
         userService.updateMaxDomains(userId, maxDomains);
     }
@@ -100,7 +100,6 @@ public class AdminService {
         return toPerRecordDtos(userDomains);
     }
 
-    @Transactional
     public void updateExpiryDate(Long domainId, LocalDate newExpiryDate) {
         userDomainService.updateExpiryDate(domainId, newExpiryDate);
     }
@@ -146,30 +145,60 @@ public class AdminService {
     private String buildDomainLockKey(UserDomain domain) {
         String label = domain.getLabel().trim().toLowerCase();
         String zone = domain.getZone().trim().toLowerCase();
-        return "pdns:" + label + "." + zone;
+        return LOCK_KEY_PREFIX + label + "." + zone;
     }
 
-    @Transactional
     public void transferDomainOwnership(Long domainId, Long newUserId) {
+        if (domainId == null || newUserId == null) {
+            throw new IllegalArgumentException("도메인 ID와 새 소유자 ID는 필수입니다.");
+        }
+
         Optional<UserDomain> domainOpt = userDomainRepository.findById(domainId);
         if (domainOpt.isEmpty()) {
             return;
         }
 
-        String lockKey = buildDomainLockKey(domainOpt.get());
-        String lockValue = lockService.lock(lockKey);
+        String userLockKey = LOCK_KEY_PREFIX + "user:" + newUserId;
+        String domainLockKey = buildDomainLockKey(domainOpt.get());
+
+        String userLockValue = lockService.lock(userLockKey);
         try {
-            User newOwner = userService.getUserById(newUserId);
-            userDomainRepository.findById(domainId).ifPresent(target ->
-                    userDomainService.transferOwnership(target.getLabel(), target.getZone(), newOwner)
-            );
+            String domainLockValue = lockService.lock(domainLockKey);
+            try {
+                Optional<UserDomain> targetOpt = userDomainRepository.findById(domainId);
+                if (targetOpt.isEmpty()) {
+                    return;
+                }
+                UserDomain target = targetOpt.get();
+                if (target.getStatus() == Status.DELETE_PENDING) {
+                    throw new IllegalStateException("삭제 대기 중인 도메인은 소유권을 이전할 수 없습니다.");
+                }
+
+                User newOwner = userService.getUserById(newUserId);
+                if (newOwner.getStatus() != UserStatus.ACTIVE) {
+                    throw new IllegalStateException("활성 상태의 사용자에게만 도메인 소유권을 이전할 수 있습니다.");
+                }
+
+                boolean isSameOwner = target.getUser() != null
+                        && Objects.equals(target.getUser().getId(), newOwner.getId());
+                if (!isSameOwner && userDomainService.getOwnedDomainCount(newOwner.getId()) >= newOwner.getMaxDomains()) {
+                    throw new IllegalStateException("새 소유자의 최대 도메인 한도를 초과했습니다.");
+                }
+
+                userDomainService.transferOwnership(target.getLabel(), target.getZone(), newOwner);
+            } finally {
+                lockService.unlock(domainLockKey, domainLockValue);
+            }
         } finally {
-            lockService.unlock(lockKey, lockValue);
+            lockService.unlock(userLockKey, userLockValue);
         }
     }
 
-    @Transactional
     public void deleteDomainForce(Long domainId) {
+        if (domainId == null) {
+            throw new IllegalArgumentException("도메인 ID는 필수입니다.");
+        }
+
         Optional<UserDomain> domainOpt = userDomainRepository.findById(domainId);
         if (domainOpt.isEmpty()) {
             return;
@@ -190,18 +219,44 @@ public class AdminService {
         pdnsService.createZone(zone);
     }
 
-    @Transactional
     public boolean deleteEndsWithZone(String zone) {
         if (zone == null || zone.isBlank()) {
             return false;
         }
 
-        List<UserDomain> userDomains = userDomainService.getDomainsByZone(zone);
-        userDomainService.setDeletePending(userDomains);
-        pdnsService.deleteZone(zone); // 존 삭제 시 레코드도 전체 삭제
-        userDomainService.deleteUserDomains(userDomains); // UserDomain 및 연관 DomainRecord 삭제
+        String normalizedZone = zone.trim().toLowerCase();
+        while (normalizedZone.endsWith(".")) {
+            normalizedZone = normalizedZone.substring(0, normalizedZone.length() - 1);
+        }
+        if (normalizedZone.isEmpty()) {
+            return false;
+        }
 
-        return true;
+        List<UserDomain> userDomains = userDomainService.getDomainsByZone(normalizedZone);
+        Map<String, String> domainLocks = new LinkedHashMap<>();
+        try {
+            for (UserDomain domain : userDomains) {
+                String lockKey = buildDomainLockKey(domain);
+                if (!domainLocks.containsKey(lockKey)) {
+                    domainLocks.put(lockKey, lockService.lock(lockKey));
+                }
+            }
+
+            if (!userDomains.isEmpty()) {
+                userDomainService.setDeletePending(userDomains);
+            }
+
+            pdnsService.deleteZone(normalizedZone);
+
+            if (!userDomains.isEmpty()) {
+                userDomainService.deleteUserDomains(userDomains);
+            }
+            return true;
+        } finally {
+            for (Map.Entry<String, String> entry : domainLocks.entrySet()) {
+                lockService.unlock(entry.getKey(), entry.getValue());
+            }
+        }
     }
 
     public Set<PDNSDto.ZoneName> getZones() {

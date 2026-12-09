@@ -12,7 +12,5 @@ public interface AdminRepository extends JpaRepository<Admin, Long> {
     @EntityGraph(attributePaths = {"user"})
     List<Admin> findAll();
 
-    boolean existsByUserId(Long userId);
-
-    void deleteByUserId(Long userId);
+    List<Admin> findByUserId(Long userId);
 }

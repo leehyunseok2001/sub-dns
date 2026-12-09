@@ -3,6 +3,7 @@ package top.nulldns.subdns.service.facade;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -29,8 +30,11 @@ import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -203,21 +207,26 @@ class AdminServiceTest {
     }
 
     @Test
-    @DisplayName("transferDomainOwnership: domainId 조회 및 정규화 락 키 사용 검증")
+    @DisplayName("transferDomainOwnership: domainId 조회, 사용자->도메인 락 순서 및 저장 후 unlock 검증")
     void transferDomainOwnership_UsesDomainIdAndNormalizedLockKey() {
         User currentOwner = createUser(1L, "gh-100");
         User newOwner = createUser(2L, "gh-200");
         UserDomain domain = createDomain(10L, currentOwner, "Api", "NullDNS.Top", Status.ACTIVE);
 
         when(userDomainRepository.findById(10L)).thenReturn(Optional.of(domain));
-        when(lockService.lock("pdns:api.nulldns.top")).thenReturn("lock-val");
+        when(lockService.lock("pdns:user:2")).thenReturn("user-lock-val");
+        when(lockService.lock("pdns:api.nulldns.top")).thenReturn("domain-lock-val");
         when(userService.getUserById(2L)).thenReturn(newOwner);
+        when(userDomainService.getOwnedDomainCount(2L)).thenReturn(0);
 
         adminService.transferDomainOwnership(10L, 2L);
 
-        verify(lockService).lock("pdns:api.nulldns.top");
-        verify(userDomainService).transferOwnership("Api", "NullDNS.Top", newOwner);
-        verify(lockService).unlock("pdns:api.nulldns.top", "lock-val");
+        InOrder order = inOrder(lockService, userDomainService);
+        order.verify(lockService).lock("pdns:user:2");
+        order.verify(lockService).lock("pdns:api.nulldns.top");
+        order.verify(userDomainService).transferOwnership("Api", "NullDNS.Top", newOwner);
+        order.verify(lockService).unlock("pdns:api.nulldns.top", "domain-lock-val");
+        order.verify(lockService).unlock("pdns:user:2", "user-lock-val");
     }
 
     @Test
@@ -229,6 +238,145 @@ class AdminServiceTest {
 
         verify(lockService, never()).lock(anyString());
         verify(userService, never()).getUserById(2L);
+    }
+
+    @Test
+    @DisplayName("transferDomainOwnership: 비활성(BANNED) 새 소유자에게 이전 시 예외 발생 및 양쪽 락 해제")
+    void transferDomainOwnership_InactiveNewOwner_ThrowsAndUnlocks() {
+        User currentOwner = createUser(1L, "gh-100");
+        User bannedOwner = User.builder()
+                .id(2L)
+                .provider("GITHUB")
+                .providerId("gh-200")
+                .status(UserStatus.BANNED)
+                .maxDomains(10)
+                .build();
+        UserDomain domain = createDomain(10L, currentOwner, "api", "nulldns.top", Status.ACTIVE);
+
+        when(userDomainRepository.findById(10L)).thenReturn(Optional.of(domain));
+        when(lockService.lock("pdns:user:2")).thenReturn("user-lock");
+        when(lockService.lock("pdns:api.nulldns.top")).thenReturn("domain-lock");
+        when(userService.getUserById(2L)).thenReturn(bannedOwner);
+
+        assertThatThrownBy(() -> adminService.transferDomainOwnership(10L, 2L))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("활성 상태의 사용자");
+
+        verify(userDomainService, never()).transferOwnership(anyString(), anyString(), any());
+        verify(lockService).unlock("pdns:api.nulldns.top", "domain-lock");
+        verify(lockService).unlock("pdns:user:2", "user-lock");
+    }
+
+    @Test
+    @DisplayName("transferDomainOwnership: 새 소유자 최대 도메인 한도 초과 시 예외 발생 및 양쪽 락 해제")
+    void transferDomainOwnership_MaxDomainsExceeded_ThrowsAndUnlocks() {
+        User currentOwner = createUser(1L, "gh-100");
+        User newOwner = User.builder()
+                .id(2L)
+                .provider("GITHUB")
+                .providerId("gh-200")
+                .status(UserStatus.ACTIVE)
+                .maxDomains(3)
+                .build();
+        UserDomain domain = createDomain(10L, currentOwner, "api", "nulldns.top", Status.ACTIVE);
+
+        when(userDomainRepository.findById(10L)).thenReturn(Optional.of(domain));
+        when(lockService.lock("pdns:user:2")).thenReturn("user-lock");
+        when(lockService.lock("pdns:api.nulldns.top")).thenReturn("domain-lock");
+        when(userService.getUserById(2L)).thenReturn(newOwner);
+        when(userDomainService.getOwnedDomainCount(2L)).thenReturn(3);
+
+        assertThatThrownBy(() -> adminService.transferDomainOwnership(10L, 2L))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("최대 도메인 한도");
+
+        verify(userDomainService, never()).transferOwnership(anyString(), anyString(), any());
+        verify(lockService).unlock("pdns:api.nulldns.top", "domain-lock");
+        verify(lockService).unlock("pdns:user:2", "user-lock");
+    }
+
+    @Test
+    @DisplayName("transferDomainOwnership: DELETE_PENDING 도메인 이전 시 예외 발생 및 양쪽 락 해제")
+    void transferDomainOwnership_DeletePendingDomain_ThrowsAndUnlocks() {
+        User currentOwner = createUser(1L, "gh-100");
+        UserDomain domain = createDomain(10L, currentOwner, "api", "nulldns.top", Status.DELETE_PENDING);
+
+        when(userDomainRepository.findById(10L)).thenReturn(Optional.of(domain));
+        when(lockService.lock("pdns:user:2")).thenReturn("user-lock");
+        when(lockService.lock("pdns:api.nulldns.top")).thenReturn("domain-lock");
+
+        assertThatThrownBy(() -> adminService.transferDomainOwnership(10L, 2L))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("삭제 대기 중인 도메인");
+
+        verify(userService, never()).getUserById(2L);
+        verify(userDomainService, never()).transferOwnership(anyString(), anyString(), any());
+        verify(lockService).unlock("pdns:api.nulldns.top", "domain-lock");
+        verify(lockService).unlock("pdns:user:2", "user-lock");
+    }
+
+    @Test
+    @DisplayName("transferDomainOwnership: 동일 소유자 이전 시 최대 도메인 한도 검증을 건너뛰고 정상 처리")
+    void transferDomainOwnership_SameOwner_SkipsMaxDomainsCheck() {
+        User owner = User.builder()
+                .id(1L)
+                .provider("GITHUB")
+                .providerId("gh-100")
+                .status(UserStatus.ACTIVE)
+                .maxDomains(1)
+                .build();
+        UserDomain domain = createDomain(10L, owner, "api", "nulldns.top", Status.ACTIVE);
+
+        when(userDomainRepository.findById(10L)).thenReturn(Optional.of(domain));
+        when(lockService.lock("pdns:user:1")).thenReturn("user-lock");
+        when(lockService.lock("pdns:api.nulldns.top")).thenReturn("domain-lock");
+        when(userService.getUserById(1L)).thenReturn(owner);
+
+        adminService.transferDomainOwnership(10L, 1L);
+
+        verify(userDomainService, never()).getOwnedDomainCount(1L);
+        verify(userDomainService).transferOwnership("api", "nulldns.top", owner);
+        verify(lockService).unlock("pdns:api.nulldns.top", "domain-lock");
+        verify(lockService).unlock("pdns:user:1", "user-lock");
+    }
+
+    @Test
+    @DisplayName("deleteEndsWithZone: zone 정규화, 도메인별 락 획득/해제 및 DB-외부HTTP-DB 순차 분리 검증")
+    void deleteEndsWithZone_NormalizesZoneLocksDomainsAndSeparatesExternalHttp() {
+        User owner = createUser(1L, "gh-100");
+        UserDomain d1 = createDomain(10L, owner, "Api", "NullDNS.Top", Status.ACTIVE);
+        UserDomain d2 = createDomain(20L, owner, "Web", "NullDNS.Top", Status.ACTIVE);
+        List<UserDomain> domains = List.of(d1, d2);
+
+        when(userDomainService.getDomainsByZone("nulldns.top")).thenReturn(domains);
+        when(lockService.lock("pdns:api.nulldns.top")).thenReturn("lock-1");
+        when(lockService.lock("pdns:web.nulldns.top")).thenReturn("lock-2");
+
+        boolean result = adminService.deleteEndsWithZone("  NullDNS.Top.. ");
+
+        assertThat(result).isTrue();
+        InOrder order = inOrder(lockService, userDomainService, pdnsService);
+        order.verify(lockService).lock("pdns:api.nulldns.top");
+        order.verify(lockService).lock("pdns:web.nulldns.top");
+        order.verify(userDomainService).setDeletePending(domains);
+        order.verify(pdnsService).deleteZone("nulldns.top");
+        order.verify(userDomainService).deleteUserDomains(domains);
+        order.verify(lockService).unlock("pdns:api.nulldns.top", "lock-1");
+        order.verify(lockService).unlock("pdns:web.nulldns.top", "lock-2");
+    }
+
+    @Test
+    @DisplayName("deleteEndsWithZone: 소속 도메인이 없으면 DB 변경 없이 deleteZone만 호출")
+    void deleteEndsWithZone_EmptyDomains_SkipsDbTransactions() {
+        when(userDomainService.getDomainsByZone("nulldns.top")).thenReturn(List.of());
+
+        boolean result = adminService.deleteEndsWithZone("nulldns.top.");
+
+        assertThat(result).isTrue();
+        verify(pdnsService).deleteZone("nulldns.top");
+        verify(userDomainService, never()).setDeletePending(anyList());
+        verify(userDomainService, never()).deleteUserDomains(anyList());
+        verify(lockService, never()).lock(anyString());
     }
 
     @Test
