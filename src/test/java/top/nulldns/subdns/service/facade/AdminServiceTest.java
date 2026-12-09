@@ -1,0 +1,260 @@
+package top.nulldns.subdns.service.facade;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import top.nulldns.subdns.config.finalconfig.Status;
+import top.nulldns.subdns.config.finalconfig.UserStatus;
+import top.nulldns.subdns.dto.AdminDomainDto;
+import top.nulldns.subdns.entity.DomainRecord;
+import top.nulldns.subdns.entity.User;
+import top.nulldns.subdns.entity.UserDomain;
+import top.nulldns.subdns.repository.DomainRecordRepository;
+import top.nulldns.subdns.repository.UserDomainRepository;
+import top.nulldns.subdns.service.domain.DomainRecordService;
+import top.nulldns.subdns.service.domain.UserDomainService;
+import top.nulldns.subdns.service.domain.UserService;
+import top.nulldns.subdns.service.infra.LockService;
+
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Optional;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+@ExtendWith(MockitoExtension.class)
+class AdminServiceTest {
+
+    @Mock
+    private UserDomainService userDomainService;
+    @Mock
+    private DomainRecordService domainRecordService;
+    @Mock
+    private UserService userService;
+    @Mock
+    private PDNSService pdnsService;
+    @Mock
+    private UserDomainRepository userDomainRepository;
+    @Mock
+    private DomainRecordRepository domainRecordRepository;
+    @Mock
+    private LockService lockService;
+
+    @InjectMocks
+    private AdminService adminService;
+
+    private User createUser(Long id, String providerId) {
+        return User.builder()
+                .id(id)
+                .provider("GITHUB")
+                .providerId(providerId)
+                .status(UserStatus.ACTIVE)
+                .maxDomains(10)
+                .build();
+    }
+
+    private UserDomain createDomain(Long id, User user, String label, String zone, Status status) {
+        return UserDomain.builder()
+                .id(id)
+                .user(user)
+                .label(label)
+                .zone(zone)
+                .expiryDate(LocalDate.now().plusMonths(6))
+                .status(status)
+                .build();
+    }
+
+    private DomainRecord createRecord(Long id, UserDomain domain, String type, String content, Status status) {
+        return DomainRecord.builder()
+                .id(id)
+                .userDomain(domain)
+                .recordType(type)
+                .content(content)
+                .ttl(3600)
+                .status(status)
+                .build();
+    }
+
+    @Test
+    @DisplayName("searchDomainsPaged: 다중 레코드 요약, 0/1건 레코드 처리, findByUserDomainIdIn 배치 조회, label 정렬 검증")
+    void searchDomainsPaged_BatchFetchesRecordsAndSummarizesMultiRecords() {
+        // given
+        User user = createUser(1L, "gh-100");
+        UserDomain d1 = createDomain(10L, user, "alpha", "nulldns.top", Status.ACTIVE);
+        UserDomain d2 = createDomain(20L, user, "beta", "nulldns.top", Status.ADD_PENDING);
+        UserDomain d3 = createDomain(30L, user, "gamma", "nulldns.top", Status.ACTIVE);
+
+        DomainRecord r1a = createRecord(101L, d1, "A", "1.2.3.4", Status.ACTIVE);
+        DomainRecord r1b = createRecord(102L, d1, "TXT", "v=spf1 ~all", Status.ACTIVE);
+        DomainRecord r2a = createRecord(201L, d2, "CNAME", "target.example.com.", Status.ADD_PENDING);
+
+        Pageable pageable = PageRequest.of(0, 10, Sort.by(Sort.Direction.ASC, "label"));
+        when(userDomainRepository.findAll(pageable))
+                .thenReturn(new PageImpl<>(List.of(d1, d2, d3), pageable, 3));
+        when(domainRecordRepository.findByUserDomainIdIn(List.of(10L, 20L, 30L)))
+                .thenReturn(List.of(r1a, r1b, r2a));
+
+        // when
+        Page<AdminDomainDto> result = adminService.searchDomainsPaged("   ", pageable);
+
+        // then
+        assertThat(result.getContent()).hasSize(3);
+
+        AdminDomainDto dto1 = result.getContent().get(0);
+        assertThat(dto1.fullDomain()).isEqualTo("alpha.nulldns.top");
+        assertThat(dto1.recordType()).isEqualTo("A, TXT");
+        assertThat(dto1.content()).isEqualTo("[A] 1.2.3.4 | [TXT] v=spf1 ~all");
+        assertThat(dto1.domainStatus()).isEqualTo(Status.ACTIVE);
+
+        AdminDomainDto dto2 = result.getContent().get(1);
+        assertThat(dto2.fullDomain()).isEqualTo("beta.nulldns.top");
+        assertThat(dto2.recordType()).isEqualTo("CNAME");
+        assertThat(dto2.content()).isEqualTo("target.example.com.");
+        assertThat(dto2.domainStatus()).isEqualTo(Status.ADD_PENDING);
+
+        AdminDomainDto dto3 = result.getContent().get(2);
+        assertThat(dto3.fullDomain()).isEqualTo("gamma.nulldns.top");
+        assertThat(dto3.recordType()).isEqualTo("-");
+        assertThat(dto3.content()).isEqualTo("(레코드 없음)");
+        assertThat(dto3.domainStatus()).isEqualTo(Status.ACTIVE);
+
+        verify(domainRecordRepository).findByUserDomainIdIn(List.of(10L, 20L, 30L));
+        verify(domainRecordRepository, never()).findByUserDomainId(10L);
+        verify(domainRecordRepository, never()).findByUserDomainId(20L);
+        verify(domainRecordRepository, never()).findByUserDomainId(30L);
+    }
+
+    @Test
+    @DisplayName("searchDomainsPaged: 검색어 입력 시 trim 후 searchByFullDomain(query, pageable) 호출")
+    void searchDomainsPaged_WithQuery_CallsSearchByFullDomain() {
+        // given
+        User user = createUser(1L, "gh-100");
+        UserDomain d1 = createDomain(10L, user, "api", "sub.nulldns.top", Status.ACTIVE);
+        DomainRecord r1 = createRecord(101L, d1, "A", "10.0.0.1", Status.ACTIVE);
+
+        Pageable pageable = PageRequest.of(0, 10, Sort.by(Sort.Direction.ASC, "label"));
+        when(userDomainRepository.searchByFullDomain("api.sub.nulldns", pageable))
+                .thenReturn(new PageImpl<>(List.of(d1), pageable, 1));
+        when(domainRecordRepository.findByUserDomainIdIn(List.of(10L)))
+                .thenReturn(List.of(r1));
+
+        // when
+        Page<AdminDomainDto> result = adminService.searchDomainsPaged("  api.sub.nulldns  ", pageable);
+
+        // then
+        assertThat(result.getContent()).hasSize(1);
+        assertThat(result.getContent().get(0).fullDomain()).isEqualTo("api.sub.nulldns.top");
+        verify(userDomainRepository).searchByFullDomain("api.sub.nulldns", pageable);
+    }
+
+    @Test
+    @DisplayName("searchDomainsPaged: 결과 페이지가 비어 있으면 findByUserDomainIdIn을 호출하지 않음")
+    void searchDomainsPaged_EmptyPage_SkipsBatchRecordQuery() {
+        // given
+        Pageable pageable = PageRequest.of(0, 10, Sort.by(Sort.Direction.ASC, "label"));
+        when(userDomainRepository.searchByFullDomain("missing", pageable))
+                .thenReturn(Page.empty(pageable));
+
+        // when
+        Page<AdminDomainDto> result = adminService.searchDomainsPaged("missing", pageable);
+
+        // then
+        assertThat(result.getContent()).isEmpty();
+        verify(domainRecordRepository, never()).findByUserDomainIdIn(anyList());
+    }
+
+    @Test
+    @DisplayName("searchDomains & getDomainsByUser: findByUserDomainIdIn 배치 조회 및 searchByFullDomain 사용 검증")
+    void searchDomainsAndGetDomainsByUser_UseBatchFetch() {
+        // given
+        User user = createUser(1L, "gh-100");
+        UserDomain d1 = createDomain(10L, user, "web", "nulldns.top", Status.ACTIVE);
+        UserDomain d2 = createDomain(20L, user, "empty", "nulldns.top", Status.ACTIVE);
+        DomainRecord r1 = createRecord(101L, d1, "A", "1.1.1.1", Status.ACTIVE);
+        DomainRecord r2 = createRecord(102L, d1, "AAAA", "::1", Status.ACTIVE);
+
+        when(userDomainRepository.searchByFullDomain("nulldns.top")).thenReturn(List.of(d1, d2));
+        when(userDomainRepository.findByUserId(1L)).thenReturn(List.of(d1, d2));
+        when(domainRecordRepository.findByUserDomainIdIn(List.of(10L, 20L))).thenReturn(List.of(r1, r2));
+
+        // when
+        List<AdminDomainDto> searchResult = adminService.searchDomains(" nulldns.top ");
+        List<AdminDomainDto> userResult = adminService.getDomainsByUser(1L);
+
+        // then
+        assertThat(searchResult).hasSize(3);
+        assertThat(userResult).hasSize(3);
+        verify(userDomainRepository).searchByFullDomain("nulldns.top");
+        verify(domainRecordRepository, never()).findByUserDomainId(10L);
+        verify(domainRecordRepository, never()).findByUserDomainId(20L);
+    }
+
+    @Test
+    @DisplayName("transferDomainOwnership: domainId 조회 및 정규화 락 키 사용 검증")
+    void transferDomainOwnership_UsesDomainIdAndNormalizedLockKey() {
+        User currentOwner = createUser(1L, "gh-100");
+        User newOwner = createUser(2L, "gh-200");
+        UserDomain domain = createDomain(10L, currentOwner, "Api", "NullDNS.Top", Status.ACTIVE);
+
+        when(userDomainRepository.findById(10L)).thenReturn(Optional.of(domain));
+        when(lockService.lock("pdns:api.nulldns.top")).thenReturn("lock-val");
+        when(userService.getUserById(2L)).thenReturn(newOwner);
+
+        adminService.transferDomainOwnership(10L, 2L);
+
+        verify(lockService).lock("pdns:api.nulldns.top");
+        verify(userDomainService).transferOwnership("Api", "NullDNS.Top", newOwner);
+        verify(lockService).unlock("pdns:api.nulldns.top", "lock-val");
+    }
+
+    @Test
+    @DisplayName("transferDomainOwnership: 미존재 domainId면 락 획득 없이 종료")
+    void transferDomainOwnership_MissingDomain_SkipsWithoutLock() {
+        when(userDomainRepository.findById(999L)).thenReturn(Optional.empty());
+
+        adminService.transferDomainOwnership(999L, 2L);
+
+        verify(lockService, never()).lock(anyString());
+        verify(userService, never()).getUserById(2L);
+    }
+
+    @Test
+    @DisplayName("deleteDomainForce: domainId 조회 및 정규화 락 키 사용 검증")
+    void deleteDomainForce_UsesDomainIdAndNormalizedLockKey() {
+        User owner = createUser(1L, "gh-100");
+        UserDomain domain = createDomain(10L, owner, "Web", "NullDNS.Top", Status.ACTIVE);
+
+        when(userDomainRepository.findById(10L)).thenReturn(Optional.of(domain));
+        when(lockService.lock("pdns:web.nulldns.top")).thenReturn("lock-val");
+
+        adminService.deleteDomainForce(10L);
+
+        verify(lockService).lock("pdns:web.nulldns.top");
+        verify(pdnsService).deleteUserDomains(List.of(domain));
+        verify(lockService).unlock("pdns:web.nulldns.top", "lock-val");
+    }
+
+    @Test
+    @DisplayName("deleteDomainForce: 미존재 domainId면 락 획득 및 삭제 호출 없이 종료")
+    void deleteDomainForce_MissingDomain_SkipsWithoutLock() {
+        when(userDomainRepository.findById(999L)).thenReturn(Optional.empty());
+
+        adminService.deleteDomainForce(999L);
+
+        verify(lockService, never()).lock(anyString());
+        verify(pdnsService, never()).deleteUserDomains(anyList());
+    }
+}
