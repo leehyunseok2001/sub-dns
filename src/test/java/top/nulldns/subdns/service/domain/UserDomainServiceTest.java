@@ -14,6 +14,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 import top.nulldns.subdns.config.finalconfig.Status;
+import top.nulldns.subdns.config.finalconfig.UserStatus;
 import top.nulldns.subdns.entity.User;
 import top.nulldns.subdns.entity.UserDomain;
 import top.nulldns.subdns.repository.UserDomainRepository;
@@ -557,5 +558,22 @@ class UserDomainServiceTest {
         // then
         assertThat(count).isEqualTo(150L);
         verify(userDomainRepository).count();
+    }
+
+    @Test
+    @DisplayName("NEW-08: 비활성(BANNED/DELETE_PENDING) 사용자의 renewDate 요청 시 FORBIDDEN 예외가 발생한다")
+    void renewDate_InactiveUser_ThrowsForbidden() {
+        User bannedUser = User.builder().id(1L).status(UserStatus.BANNED).build();
+        User deletingUser = User.builder().id(2L).status(UserStatus.DELETE_PENDING).build();
+
+        assertThatThrownBy(() -> userDomainService.renewDate(bannedUser, "test", "nulldns.top"))
+                .isInstanceOf(ResponseStatusException.class)
+                .matches(e -> ((ResponseStatusException) e).getStatusCode() == HttpStatus.FORBIDDEN);
+
+        assertThatThrownBy(() -> userDomainService.renewDate(deletingUser, "test", "nulldns.top"))
+                .isInstanceOf(ResponseStatusException.class)
+                .matches(e -> ((ResponseStatusException) e).getStatusCode() == HttpStatus.FORBIDDEN);
+
+        verify(userDomainRepository, never()).findByUserAndLabelAndZone(any(), any(), any());
     }
 }

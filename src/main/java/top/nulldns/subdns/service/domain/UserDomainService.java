@@ -9,6 +9,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 import top.nulldns.subdns.config.finalconfig.Status;
+import top.nulldns.subdns.config.finalconfig.UserStatus;
 import top.nulldns.subdns.entity.User;
 import top.nulldns.subdns.entity.UserDomain;
 import top.nulldns.subdns.repository.UserDomainRepository;
@@ -27,6 +28,10 @@ public class UserDomainService {
     private final ExpirationDomainDateService expirationDomainDateService;
 
     public void renewDate(User user, String label, String zone) {
+        if (user.getStatus() != UserStatus.ACTIVE) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "활성 상태의 사용자만 도메인을 갱신할 수 있습니다.");
+        }
+
         UserDomain userDomain = userDomainRepository.findByUserAndLabelAndZone(user, label, zone)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN, "도메인 소유자가 아닙니다."));
 

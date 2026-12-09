@@ -6,8 +6,10 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import top.nulldns.subdns.config.finalconfig.Event;
 import top.nulldns.subdns.config.finalconfig.PubSubChannel;
+import top.nulldns.subdns.config.finalconfig.UserStatus;
 import top.nulldns.subdns.entity.Admin;
 import top.nulldns.subdns.repository.AdminRepository;
 import top.nulldns.subdns.service.infra.InstanceIdProvider;
@@ -53,7 +55,9 @@ public class CheckAdminService {
 
                 Set<Long> newAdminSet = new HashSet<>();
                 for (Admin admin : admins) {
-                    newAdminSet.add(admin.getUser().getId());
+                    if (admin.getUser().getStatus() == UserStatus.ACTIVE) {
+                        newAdminSet.add(admin.getUser().getId());
+                    }
                 }
                 adminSet = Set.copyOf(newAdminSet);
                 return;
@@ -66,5 +70,14 @@ public class CheckAdminService {
                 }
             }
         }
+    }
+
+    @Transactional
+    public boolean removeAdminByUserId(Long userId) {
+        if (!adminRepository.existsByUserId(userId)) {
+            return false;
+        }
+        adminRepository.deleteByUserId(userId);
+        return true;
     }
 }
