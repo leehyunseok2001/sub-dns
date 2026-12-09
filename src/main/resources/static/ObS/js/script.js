@@ -16,6 +16,12 @@ window.fetch = async function(resource, config) {
   return originalFetch(resource, config);
 };
 
+function createMessageParagraph(text) {
+  const p = document.createElement('p');
+  p.textContent = text;
+  return p;
+}
+
 // 도메인 검색
 async function searchDomain() {
   const subDomainInput = document.getElementById('searchInput');
@@ -25,12 +31,12 @@ async function searchDomain() {
   const resultDiv = document.getElementById('searchResult');
 
   if (!subDomain) {
-    resultDiv.innerHTML = '<p>검색할 도메인 이름을 입력해주세요.</p>';
+    resultDiv.replaceChildren(createMessageParagraph('검색할 도메인 이름을 입력해주세요.'));
     return;
   }
 
   try {
-    const response = await fetch(`/api/available-domains/${subDomain}`);
+    const response = await fetch(`/api/available-domains/${encodeURIComponent(subDomain)}`);
     const result = await response.json();
 
     if (!response.ok) {
@@ -43,37 +49,36 @@ async function searchDomain() {
       auth = true;
     }
 
-    let html = '';
+    const fragment = document.createDocumentFragment();
     for (const zone of result.zones) {
       const fullDomain = `${subDomain}.${zone.name}`;
+      const itemDiv = document.createElement('div');
 
       if (zone.canAdd) {
+        itemDiv.className = 'item status-ok';
         if (auth) {
-          html += `
-            <div class="item status-ok" onclick="location.href='/domains/detail?subDomain=${subDomain}&zone=${zone.name}'">
-              ${fullDomain} 사용 가능 합니다. [클릭하여 등록 가능]
-            </div>
-          `;
+          itemDiv.textContent = `${fullDomain} 사용 가능 합니다. [클릭하여 등록 가능]`;
+          itemDiv.addEventListener('click', () => {
+            location.href = `/domains/detail?subDomain=${encodeURIComponent(subDomain)}&zone=${encodeURIComponent(zone.name)}`;
+          });
         } else {
-          html += `
-            <div class="item status-ok" onclick="location.href='/login'">
-              ${fullDomain} 사용 가능 합니다. [로그인 후 등록 가능]
-            </div>
-          `;
+          itemDiv.textContent = `${fullDomain} 사용 가능 합니다. [로그인 후 등록 가능]`;
+          itemDiv.addEventListener('click', () => {
+            location.href = '/login';
+          });
         }
       } else {
-        html += `
-          <div class="item status-no">
-            ${fullDomain} 는 이미 등록되었거나 제한된 도메인 입니다.
-          </div>
-        `;
+        itemDiv.className = 'item status-no';
+        itemDiv.textContent = `${fullDomain} 는 이미 등록되었거나 제한된 도메인 입니다.`;
       }
+
+      fragment.appendChild(itemDiv);
     }
 
-    resultDiv.innerHTML = html;
+    resultDiv.replaceChildren(fragment);
 
   } catch (error) {
-    resultDiv.innerHTML = '<p>도메인 검색 중 오류 발생</p>';
+    resultDiv.replaceChildren(createMessageParagraph('도메인 검색 중 오류 발생'));
   }
 }
 
@@ -223,41 +228,55 @@ async function loadUserDomains() {
 
     const statusCode = response.status;
     if (statusCode === 401) {
-      listDiv.innerHTML = '<p>로그인이 필요합니다. <a href="/login">로그인 페이지로 이동</a></p>';
+      const p = document.createElement('p');
+      p.append('로그인이 필요합니다. ');
+      const loginLink = document.createElement('a');
+      loginLink.href = '/login';
+      loginLink.textContent = '로그인 페이지로 이동';
+      p.appendChild(loginLink);
+      listDiv.replaceChildren(p);
       return;
     }
     if (statusCode === 404) {
-      listDiv.innerHTML = '<p>보유한 도메인이 없습니다.</p>';
+      listDiv.replaceChildren(createMessageParagraph('보유한 도메인이 없습니다.'));
       return;
     }
     if (!response.ok) {
-      listDiv.innerHTML = '<p>서버 오류가 발생했습니다. 나중에 다시 시도해주세요.</p>';
+      listDiv.replaceChildren(createMessageParagraph('서버 오류가 발생했습니다. 나중에 다시 시도해주세요.'));
       return;
     }
 
     const domains = await response.json();
 
     if (domains.length > 0) {
-      listDiv.innerHTML = domains.map(haveDomain =>
-        `
-        <div class="item" onclick="location.href='/domains/detail?subDomain=${haveDomain.subDomain}&zone=${haveDomain.zone}'">
-            ${haveDomain.subDomain}.${haveDomain.zone}
-        </div>
-        <div class="${getExpirationClass(haveDomain.expirationDate)} status-clickable"
-            onclick="renewDate('${haveDomain.subDomain}', '${haveDomain.zone}')">
-            ${
-              haveDomain.expirationDate
-                ? `만료일: ${new Date(haveDomain.expirationDate).toLocaleDateString()}`
-                : '만료일 정보 없음'
-            }
-        </div>
-        `
-      ).join('');
+      const fragment = document.createDocumentFragment();
+      for (const haveDomain of domains) {
+        const domainDiv = document.createElement('div');
+        domainDiv.className = 'item';
+        domainDiv.textContent = `${haveDomain.subDomain}.${haveDomain.zone}`;
+        domainDiv.addEventListener('click', () => {
+          location.href = `/domains/detail?subDomain=${encodeURIComponent(haveDomain.subDomain)}&zone=${encodeURIComponent(haveDomain.zone)}`;
+        });
+
+        const expiryDiv = document.createElement('div');
+        const expClass = getExpirationClass(haveDomain.expirationDate);
+        expiryDiv.className = expClass ? `${expClass} status-clickable` : 'status-clickable';
+        expiryDiv.textContent = haveDomain.expirationDate
+          ? `만료일: ${new Date(haveDomain.expirationDate).toLocaleDateString()}`
+          : '만료일 정보 없음';
+        expiryDiv.addEventListener('click', () => {
+          renewDate(haveDomain.subDomain, haveDomain.zone);
+        });
+
+        fragment.appendChild(domainDiv);
+        fragment.appendChild(expiryDiv);
+      }
+      listDiv.replaceChildren(fragment);
     } else {
-      listDiv.innerHTML = '<p>보유한 도메인이 없습니다. 도메인을 검색하여 추가해보세요.</p>';
+      listDiv.replaceChildren(createMessageParagraph('보유한 도메인이 없습니다. 도메인을 검색하여 추가해보세요.'));
     }
   } catch (error) {
-    listDiv.innerHTML = '<p>도메인 목록을 불러오는 중 오류가 발생했습니다.</p>';
+    listDiv.replaceChildren(createMessageParagraph('도메인 목록을 불러오는 중 오류가 발생했습니다.'));
   }
 }
 
