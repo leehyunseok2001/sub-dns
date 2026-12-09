@@ -31,6 +31,7 @@ public class SubDNSScheduler {
 
     private static final String LOCK_KEY_PREFIX = "scheduler:";
     private static final String STATUS_IDX = "scheduler:statusIdx";
+    private static final int EXPIRY_BATCH_SIZE = 50;
 
     @Scheduled(cron = "0 5 0 * * *")
     public void deleteExpiryDomain() {
@@ -57,7 +58,6 @@ public class SubDNSScheduler {
 
     @Scheduled(cron = "*/30 * * * * *")
     public void pendingDomain() {
-        // LOCK
         String lockKey = LOCK_KEY_PREFIX + "pending";
         String lockValue = null;
         try {
@@ -66,35 +66,42 @@ public class SubDNSScheduler {
             return;
         }
 
-        // 매 회차마다 다음 PENDING 작업 진행
-        statusRegistryService.newOrKeepStatus(STATUS_IDX, "0");
-        String value = statusRegistryService.getStatus(STATUS_IDX);
-
         int idx = 0;
         try {
-            if (value != null) idx = Integer.parseInt(value);
-        } catch (NumberFormatException ignored) {
-            idx = (int) (Math.random() * STATUSES.length);
-        }
+            // 매 회차마다 다음 PENDING 작업 진행 (인덱스 조회/검증을 try 내부로 이동해 락 누수 차단)
+            statusRegistryService.newOrKeepStatus(STATUS_IDX, "0");
+            String value = statusRegistryService.getStatus(STATUS_IDX);
 
-        Status status = STATUSES[idx];
+            try {
+                if (value != null) {
+                    idx = Integer.parseInt(value.trim());
+                }
+            } catch (NumberFormatException ignored) {
+                idx = 0;
+            }
+            if (idx < 0 || idx >= STATUSES.length) {
+                idx = 0;
+            }
 
-        // 실제 작업 시작
-        try {
+            Status status = STATUSES[idx];
+
             List<DomainRecord> targetRecords = domainRecordService.getRecordsByStatus(status);
             if (!targetRecords.isEmpty()) {
                 pdnsService.modifyPendingRecords(targetRecords, status);
             }
 
-            if (status == Status.DELETE_PENDING) {
+            if (status == Status.ADD_PENDING) {
+                cleanupOrphanAddPendingDomains();
+            } else if (status == Status.DELETE_PENDING) {
                 cleanupDeletePendingDomains();
             }
         } finally {
-            // 다음 작업을 위해 STATUS_IDX 증가시키고 LOCK 해제
-            if (idx + 1 >= STATUSES.length) {
-                statusRegistryService.setStatus(STATUS_IDX, "0");
-            } else {
-                statusRegistryService.increment(STATUS_IDX);
+            // 비숫자 값에서도 안전하게 다음 인덱스로 덮어쓰고, 갱신 예외를 격리해 unlock을 항상 보장
+            try {
+                int nextIdx = (idx + 1) % STATUSES.length;
+                statusRegistryService.setStatus(STATUS_IDX, String.valueOf(nextIdx));
+            } catch (Exception e) {
+                log.error("PENDING 스케줄러 STATUS_IDX 갱신 실패: {}", e.toString());
             }
 
             if (lockValue != null) {
@@ -108,29 +115,26 @@ public class SubDNSScheduler {
 
         LocalDate localDate = LocalDate.now();
         int deleted = 0;
-        Set<Long> attemptedIds = new HashSet<>();
+        long lastId = 0L;
 
         while (true) {
-            List<UserDomain> deleteDomains = userDomainService.getExpiredDomains(localDate, 500);
-            List<UserDomain> toProcess = new ArrayList<>();
-            
-            for (UserDomain domain : deleteDomains) {
-                if (!attemptedIds.contains(domain.getId())) {
-                    toProcess.add(domain);
-                    attemptedIds.add(domain.getId());
-                }
-            }
-
-            if (toProcess.isEmpty()) {
+            List<UserDomain> deleteDomains = userDomainService.getExpiredDomains(localDate, lastId, EXPIRY_BATCH_SIZE);
+            if (deleteDomains.isEmpty()) {
                 break;
             }
 
+            Long batchLastId = deleteDomains.get(deleteDomains.size() - 1).getId();
+            if (batchLastId == null || batchLastId <= lastId) {
+                break;
+            }
+            lastId = batchLastId;
+
             List<UserDomain> processable = new ArrayList<>();
-            Map<String, String> locks = new HashMap<>();
-            acquireDomainLocks(toProcess, processable, locks);
+            Map<String, String> locks = new LinkedHashMap<>();
+            acquireDomainLocks(deleteDomains, processable, locks);
 
             if (processable.isEmpty()) {
-                break; // 모두 락 획득 실패 시 무한 루프 방지
+                continue; // 현재 소배치만 잠겨 있으므로 다음 커서(lastId 이후) 배치를 계속 처리
             }
 
             try {
@@ -144,6 +148,35 @@ public class SubDNSScheduler {
         log.info("만료된 서브도메인 삭제 완료: {}개", deleted);
     }
 
+    private void cleanupOrphanAddPendingDomains() {
+        List<UserDomain> addPendingDomains = userDomainService.getDomainsByStatus(Status.ADD_PENDING);
+        if (addPendingDomains.isEmpty()) {
+            return;
+        }
+
+        List<UserDomain> processable = new ArrayList<>();
+        Map<String, String> locks = new LinkedHashMap<>();
+        acquireDomainLocks(addPendingDomains, processable, locks);
+
+        if (processable.isEmpty()) {
+            return;
+        }
+
+        try {
+            for (UserDomain domain : processable) {
+                UserDomain latest = userDomainService.getUserDomainById(domain.getId());
+                if (latest != null
+                        && latest.getStatus() == Status.ADD_PENDING
+                        && domainRecordService.getRecordsByDomain(latest).isEmpty()) {
+                    userDomainService.deleteUserDomain(latest);
+                    log.warn("레코드 없는 고아 ADD_PENDING 도메인 정리: {}", latest.getFullDomain());
+                }
+            }
+        } finally {
+            releaseDomainLocks(locks);
+        }
+    }
+
     private void cleanupDeletePendingDomains() {
         List<UserDomain> deletePendingDomains = userDomainService.getDomainsByStatus(Status.DELETE_PENDING);
         if (deletePendingDomains.isEmpty()) {
@@ -151,7 +184,7 @@ public class SubDNSScheduler {
         }
 
         List<UserDomain> processable = new ArrayList<>();
-        Map<String, String> locks = new HashMap<>();
+        Map<String, String> locks = new LinkedHashMap<>();
         acquireDomainLocks(deletePendingDomains, processable, locks);
 
         if (processable.isEmpty()) {
@@ -167,7 +200,7 @@ public class SubDNSScheduler {
 
     private void acquireDomainLocks(List<UserDomain> domains, List<UserDomain> processable, Map<String, String> locks) {
         for (UserDomain domain : domains) {
-            String lockKey = "pdns:" + domain.getFullDomain();
+            String lockKey = "pdns:" + domain.getLabel().trim().toLowerCase() + "." + domain.getZone().trim().toLowerCase();
             if (locks.containsKey(lockKey)) {
                 processable.add(domain);
                 continue;
@@ -184,7 +217,11 @@ public class SubDNSScheduler {
 
     private void releaseDomainLocks(Map<String, String> locks) {
         for (Map.Entry<String, String> entry : locks.entrySet()) {
-            lockService.unlock(entry.getKey(), entry.getValue());
+            try {
+                lockService.unlock(entry.getKey(), entry.getValue());
+            } catch (Exception e) {
+                log.error("도메인 락 해제 실패 [{}]: {}", entry.getKey(), e.toString());
+            }
         }
     }
 }

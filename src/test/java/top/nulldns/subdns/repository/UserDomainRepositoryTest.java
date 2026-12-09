@@ -230,10 +230,17 @@ class UserDomainRepositoryTest {
         List<UserDomain> zoneList = userDomainRepository.findByZone("nulldns.top");
         assertThat(zoneList).hasSize(2);
 
-        // 만료 도메인 조회
-        List<UserDomain> expired = userDomainRepository.findByExpiryDateBefore(LocalDate.now(), PageRequest.of(0, 10));
+        // 만료 도메인 조회 (키셋 커서 페이징)
+        List<UserDomain> expired = userDomainRepository.findByExpiryDateBeforeAndIdGreaterThanOrderByIdAsc(
+                LocalDate.now(), 0L, PageRequest.of(0, 10)
+        );
         assertThat(expired).hasSize(1);
         assertThat(expired.get(0).getLabel()).isEqualTo("sub2");
+
+        List<UserDomain> nextExpired = userDomainRepository.findByExpiryDateBeforeAndIdGreaterThanOrderByIdAsc(
+                LocalDate.now(), expired.get(0).getId(), PageRequest.of(0, 10)
+        );
+        assertThat(nextExpired).isEmpty();
 
         // 검색
         List<UserDomain> searchList = userDomainRepository.findByLabelContaining("sub");

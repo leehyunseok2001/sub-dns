@@ -101,8 +101,11 @@ public class UserDomainService {
         return userDomainRepository.findByZone(zone);
     }
 
-    public List<UserDomain> getExpiredDomains(LocalDate date, int limit) {
-        return userDomainRepository.findByExpiryDateBefore(date, PageRequest.of(0, limit));
+    public List<UserDomain> getExpiredDomains(LocalDate date, Long lastId, int limit) {
+        long cursor = (lastId == null) ? 0L : lastId;
+        return userDomainRepository.findByExpiryDateBeforeAndIdGreaterThanOrderByIdAsc(
+                date, cursor, PageRequest.of(0, limit)
+        );
     }
 
     public List<UserDomain> searchDomains(String query) {

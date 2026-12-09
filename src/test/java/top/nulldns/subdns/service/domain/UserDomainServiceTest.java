@@ -355,20 +355,20 @@ class UserDomainServiceTest {
     }
 
     @Test
-    @DisplayName("getExpiredDomains: 특정 날짜 이전 만료 도메인을 limit 개수만큼 조회한다")
+    @DisplayName("getExpiredDomains: 특정 날짜 이전 만료 도메인을 커서(lastId) 이후 limit 개수만큼 조회한다")
     void getExpiredDomains_ReturnsList() {
         // given
         LocalDate target = LocalDate.now();
         List<UserDomain> expired = List.of(UserDomain.builder().id(1L).build());
-        given(userDomainRepository.findByExpiryDateBefore(target, PageRequest.of(0, 50)))
+        given(userDomainRepository.findByExpiryDateBeforeAndIdGreaterThanOrderByIdAsc(target, 0L, PageRequest.of(0, 50)))
                 .willReturn(expired);
 
         // when
-        List<UserDomain> result = userDomainService.getExpiredDomains(target, 50);
+        List<UserDomain> result = userDomainService.getExpiredDomains(target, 0L, 50);
 
         // then
         assertThat(result).hasSize(1);
-        verify(userDomainRepository).findByExpiryDateBefore(target, PageRequest.of(0, 50));
+        verify(userDomainRepository).findByExpiryDateBeforeAndIdGreaterThanOrderByIdAsc(target, 0L, PageRequest.of(0, 50));
     }
 
     @Test

@@ -420,13 +420,163 @@ class SubDNSSchedulerTest {
             given(mockLockService.lock("scheduler:pending")).willReturn("sched-lock");
             given(mockStatusRegistryService.getStatus("scheduler:statusIdx")).willReturn("0"); // ADD_PENDING
             given(mockDomainRecordService.getRecordsByStatus(Status.ADD_PENDING)).willReturn(List.of());
+            given(mockUserDomainService.getDomainsByStatus(Status.ADD_PENDING)).willReturn(List.of());
 
             // when
             scheduler.pendingDomain();
 
             // then
-            verify(mockUserDomainService, never()).getDomainsByStatus(any());
+            verify(mockUserDomainService, never()).getDomainsByStatus(Status.DELETE_PENDING);
             verify(mockLockService).unlock("scheduler:pending", "sched-lock");
+        }
+
+        @Test
+        @DisplayName("pendingDomain: STATUS_IDX가 범위 초과이거나 비숫자여도 0으로 복구하고 다음 인덱스 설정 및 락 해제를 보장한다")
+        void pendingDomain_WhenStatusIdxOutOfRangeOrCorrupt_RecoversAndUnlocks() {
+            UserDomainService mockUserDomainService = mock(UserDomainService.class);
+            DomainRecordService mockDomainRecordService = mock(DomainRecordService.class);
+            PDNSService mockPdnsService = mock(PDNSService.class);
+            LockService mockLockService = mock(LockService.class);
+            StatusRegistryService mockStatusRegistryService = mock(StatusRegistryService.class);
+
+            SubDNSScheduler scheduler = new SubDNSScheduler(
+                    mockUserDomainService,
+                    mockDomainRecordService,
+                    mockPdnsService,
+                    mockLockService,
+                    mockStatusRegistryService
+            );
+
+            given(mockLockService.lock("scheduler:pending")).willReturn("sched-lock");
+            given(mockStatusRegistryService.getStatus("scheduler:statusIdx")).willReturn("99");
+            given(mockDomainRecordService.getRecordsByStatus(Status.ADD_PENDING)).willReturn(List.of());
+            given(mockUserDomainService.getDomainsByStatus(Status.ADD_PENDING)).willReturn(List.of());
+
+            scheduler.pendingDomain();
+
+            verify(mockStatusRegistryService).setStatus("scheduler:statusIdx", "1");
+            verify(mockLockService).unlock("scheduler:pending", "sched-lock");
+        }
+
+        @Test
+        @DisplayName("pendingDomain: statusRegistryService 조회·갱신 예외가 발생해도 스케줄러 락을 반드시 해제한다")
+        void pendingDomain_WhenStatusRegistryThrows_StillUnlocksSchedulerLock() {
+            UserDomainService mockUserDomainService = mock(UserDomainService.class);
+            DomainRecordService mockDomainRecordService = mock(DomainRecordService.class);
+            PDNSService mockPdnsService = mock(PDNSService.class);
+            LockService mockLockService = mock(LockService.class);
+            StatusRegistryService mockStatusRegistryService = mock(StatusRegistryService.class);
+
+            SubDNSScheduler scheduler = new SubDNSScheduler(
+                    mockUserDomainService,
+                    mockDomainRecordService,
+                    mockPdnsService,
+                    mockLockService,
+                    mockStatusRegistryService
+            );
+
+            given(mockLockService.lock("scheduler:pending")).willReturn("sched-lock");
+            given(mockStatusRegistryService.getStatus("scheduler:statusIdx"))
+                    .willThrow(new RuntimeException("redis down"));
+            doThrow(new RuntimeException("redis down"))
+                    .when(mockStatusRegistryService).setStatus(anyString(), anyString());
+
+            org.assertj.core.api.Assertions.assertThatThrownBy(scheduler::pendingDomain)
+                    .isInstanceOf(RuntimeException.class);
+
+            verify(mockLockService).unlock("scheduler:pending", "sched-lock");
+        }
+
+        @Test
+        @DisplayName("pendingDomain(ADD_PENDING): 레코드가 없는 고아 ADD_PENDING 도메인만 락을 잡고 정리한다")
+        void pendingDomain_WhenAddPending_CleansOrphanDomainWithoutRecords() {
+            UserDomainService mockUserDomainService = mock(UserDomainService.class);
+            DomainRecordService mockDomainRecordService = mock(DomainRecordService.class);
+            PDNSService mockPdnsService = mock(PDNSService.class);
+            LockService mockLockService = mock(LockService.class);
+            StatusRegistryService mockStatusRegistryService = mock(StatusRegistryService.class);
+
+            SubDNSScheduler scheduler = new SubDNSScheduler(
+                    mockUserDomainService,
+                    mockDomainRecordService,
+                    mockPdnsService,
+                    mockLockService,
+                    mockStatusRegistryService
+            );
+
+            UserDomain orphan = UserDomain.builder()
+                    .id(10L)
+                    .label("Orphan")
+                    .zone("NullDNS.Top")
+                    .status(Status.ADD_PENDING)
+                    .build();
+            UserDomain withRecord = UserDomain.builder()
+                    .id(11L)
+                    .label("valid")
+                    .zone("nulldns.top")
+                    .status(Status.ADD_PENDING)
+                    .build();
+
+            given(mockLockService.lock("scheduler:pending")).willReturn("sched-lock");
+            given(mockStatusRegistryService.getStatus("scheduler:statusIdx")).willReturn("0");
+            given(mockDomainRecordService.getRecordsByStatus(Status.ADD_PENDING)).willReturn(List.of());
+            given(mockUserDomainService.getDomainsByStatus(Status.ADD_PENDING)).willReturn(List.of(orphan, withRecord));
+            given(mockLockService.lock("pdns:orphan.nulldns.top")).willReturn("lock-10");
+            given(mockLockService.lock("pdns:valid.nulldns.top")).willReturn("lock-11");
+            given(mockUserDomainService.getUserDomainById(10L)).willReturn(orphan);
+            given(mockUserDomainService.getUserDomainById(11L)).willReturn(withRecord);
+            given(mockDomainRecordService.getRecordsByDomain(orphan)).willReturn(List.of());
+            given(mockDomainRecordService.getRecordsByDomain(withRecord))
+                    .willReturn(List.of(DomainRecord.builder().id(100L).userDomain(withRecord).recordType("A").build()));
+
+            scheduler.pendingDomain();
+
+            verify(mockUserDomainService).deleteUserDomain(orphan);
+            verify(mockUserDomainService, never()).deleteUserDomain(withRecord);
+            verify(mockLockService).unlock("pdns:orphan.nulldns.top", "lock-10");
+            verify(mockLockService).unlock("pdns:valid.nulldns.top", "lock-11");
+            verify(mockLockService).unlock("scheduler:pending", "sched-lock");
+        }
+
+        @Test
+        @DisplayName("deleteExpiryDomain: 앞 소배치가 전부 락 경합으로 스킵되어도 키셋 커서로 다음 배치를 이어서 처리한다")
+        void deleteExpiryDomain_CursorPaginationContinuesWhenFirstBatchAllLocked() {
+            UserDomainService mockUserDomainService = mock(UserDomainService.class);
+            DomainRecordService mockDomainRecordService = mock(DomainRecordService.class);
+            PDNSService mockPdnsService = mock(PDNSService.class);
+            LockService mockLockService = mock(LockService.class);
+            StatusRegistryService mockStatusRegistryService = mock(StatusRegistryService.class);
+
+            SubDNSScheduler scheduler = new SubDNSScheduler(
+                    mockUserDomainService,
+                    mockDomainRecordService,
+                    mockPdnsService,
+                    mockLockService,
+                    mockStatusRegistryService
+            );
+
+            UserDomain d1 = UserDomain.builder().id(1L).label("busy1").zone("nulldns.top").status(Status.ACTIVE).build();
+            UserDomain d2 = UserDomain.builder().id(2L).label("busy2").zone("nulldns.top").status(Status.ACTIVE).build();
+            UserDomain d3 = UserDomain.builder().id(3L).label("free3").zone("nulldns.top").status(Status.ACTIVE).build();
+
+            given(mockLockService.lock("scheduler:expiry")).willReturn("expiry-lock");
+            given(mockUserDomainService.getExpiredDomains(any(LocalDate.class), eq(0L), eq(50)))
+                    .willReturn(List.of(d1, d2));
+            given(mockUserDomainService.getExpiredDomains(any(LocalDate.class), eq(2L), eq(50)))
+                    .willReturn(List.of(d3));
+            given(mockUserDomainService.getExpiredDomains(any(LocalDate.class), eq(3L), eq(50)))
+                    .willReturn(List.of());
+
+            given(mockLockService.lock("pdns:busy1.nulldns.top")).willThrow(new ConcurrencyFailureException("locked"));
+            given(mockLockService.lock("pdns:busy2.nulldns.top")).willThrow(new ConcurrencyFailureException("locked"));
+            given(mockLockService.lock("pdns:free3.nulldns.top")).willReturn("lock-3");
+            given(mockPdnsService.deleteUserDomains(List.of(d3))).willReturn(List.of(d3));
+
+            scheduler.deleteExpiryDomain();
+
+            verify(mockPdnsService).deleteUserDomains(List.of(d3));
+            verify(mockLockService).unlock("pdns:free3.nulldns.top", "lock-3");
+            verify(mockLockService).unlock("scheduler:expiry", "expiry-lock");
         }
     }
 }

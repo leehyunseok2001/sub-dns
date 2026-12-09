@@ -37,7 +37,7 @@ public interface UserDomainRepository extends JpaRepository<UserDomain, Long> {
 
     List<UserDomain> findByZone(String zone);
 
-    List<UserDomain> findByExpiryDateBefore(LocalDate now, Pageable pageable);
+    List<UserDomain> findByExpiryDateBeforeAndIdGreaterThanOrderByIdAsc(LocalDate now, Long lastId, Pageable pageable);
 
     Page<UserDomain> findByLabelContaining(String label, Pageable pageable);
 
