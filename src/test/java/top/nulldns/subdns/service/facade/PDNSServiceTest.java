@@ -13,9 +13,11 @@ import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.client.MockRestServiceServer;
+import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
 import top.nulldns.subdns.config.PdnsProperties;
 import top.nulldns.subdns.config.finalconfig.Status;
+import top.nulldns.subdns.config.finalconfig.UserStatus;
 import top.nulldns.subdns.dto.PDNSDto;
 import top.nulldns.subdns.entity.DomainRecord;
 import top.nulldns.subdns.entity.User;
@@ -514,6 +516,7 @@ class PDNSServiceTest {
 
         // then
         assertThat(result).containsExactly(successDomain);
+        verify(domainRecordService, never()).deleteRecords(any());
         verify(userDomainService).deleteUserDomains(List.of(successDomain));
         verify(domainRecordService, never()).deleteRecords(List.of(failRecord));
     }
@@ -805,5 +808,200 @@ class PDNSServiceTest {
                 .hasMessageContaining("삭제 대기 중인 레코드");
 
         verify(domainRecordService, never()).createRecord(any(), anyString(), anyString(), anyInt(), any());
+    }
+
+    @Test
+    @DisplayName("BUG-S2-06: modifyPendingRecords(ADD_PENDING) 시 DELETE_PENDING 도메인 레코드는 락·PDNS 반영·ACTIVE 복구를 건너뛴다")
+    void modifyPendingRecords_ReplaceAction_SkipsDeletePendingDomainWithoutReviving() {
+        UserDomain deletePendingDomain = UserDomain.builder()
+                .id(70L)
+                .label("delpending")
+                .zone("nulldns.top")
+                .status(Status.DELETE_PENDING)
+                .build();
+        DomainRecord addPendingRecord = DomainRecord.builder()
+                .id(7010L)
+                .userDomain(deletePendingDomain)
+                .recordType("A")
+                .content("1.2.3.4")
+                .status(Status.ADD_PENDING)
+                .build();
+
+        pdnsService.modifyPendingRecords(List.of(addPendingRecord), Status.ADD_PENDING);
+
+        verify(lockService, never()).lock(anyString());
+        verify(domainRecordService, never()).setStatusActive(anyList());
+        verify(userDomainService, never()).setStatusActive(any(UserDomain.class));
+        mockServer.verify();
+    }
+
+    @Test
+    @DisplayName("BUG-S2-06: modifyPendingRecords(REPLACE) 시 ADD_PENDING 도메인만 1회 ACTIVE 전이하고 ACTIVE 도메인은 재호출하지 않는다")
+    void modifyPendingRecords_ReplaceAction_ActivatesAddPendingDomainOnceAndSkipsActiveDomain() {
+        UserDomain addPendingDomain = UserDomain.builder()
+                .id(71L)
+                .label("newdom")
+                .zone("nulldns.top")
+                .status(Status.ADD_PENDING)
+                .build();
+        UserDomain activeDomain = UserDomain.builder()
+                .id(72L)
+                .label("activedom")
+                .zone("nulldns.top")
+                .status(Status.ACTIVE)
+                .build();
+
+        DomainRecord rec1 = DomainRecord.builder()
+                .id(7101L)
+                .userDomain(addPendingDomain)
+                .recordType("A")
+                .content("1.1.1.1")
+                .status(Status.ADD_PENDING)
+                .build();
+        DomainRecord rec2 = DomainRecord.builder()
+                .id(7102L)
+                .userDomain(addPendingDomain)
+                .recordType("TXT")
+                .content("\"v=1\"")
+                .status(Status.ADD_PENDING)
+                .build();
+        DomainRecord rec3 = DomainRecord.builder()
+                .id(7201L)
+                .userDomain(activeDomain)
+                .recordType("A")
+                .content("2.2.2.2")
+                .status(Status.UPDATE_PENDING)
+                .build();
+
+        mockServer.expect(requestTo("http://mock-pdns:8081/api/v1/servers/localhost/zones/nulldns.top."))
+                .andExpect(method(HttpMethod.PATCH))
+                .andRespond(withStatus(HttpStatus.NO_CONTENT));
+        mockServer.expect(requestTo("http://mock-pdns:8081/api/v1/servers/localhost/zones/nulldns.top./notify"))
+                .andExpect(method(HttpMethod.PUT))
+                .andRespond(withStatus(HttpStatus.OK));
+
+        pdnsService.modifyPendingRecords(List.of(rec1, rec2, rec3), Status.ADD_PENDING);
+
+        verify(domainRecordService).setStatusActive(List.of(rec1, rec2, rec3));
+        verify(userDomainService, times(1)).setStatusActive(addPendingDomain);
+        verify(userDomainService, never()).setStatusActive(activeDomain);
+        mockServer.verify();
+    }
+
+    @Test
+    @DisplayName("BUG-S2-06: Master PATCH 성공 후 NOTIFY 네트워크 예외가 발생해도 성공 레코드로 처리되어 ACTIVE 전이된다")
+    void modifyPendingRecords_NotifyNetworkFailure_StillSucceedsAfterMasterPatch() {
+        UserDomain domain = UserDomain.builder()
+                .id(73L)
+                .label("notifyfail")
+                .zone("nulldns.top")
+                .status(Status.ADD_PENDING)
+                .build();
+        DomainRecord record = DomainRecord.builder()
+                .id(7301L)
+                .userDomain(domain)
+                .recordType("A")
+                .content("3.3.3.3")
+                .status(Status.ADD_PENDING)
+                .build();
+
+        mockServer.expect(requestTo("http://mock-pdns:8081/api/v1/servers/localhost/zones/nulldns.top."))
+                .andExpect(method(HttpMethod.PATCH))
+                .andRespond(withStatus(HttpStatus.NO_CONTENT));
+        mockServer.expect(requestTo("http://mock-pdns:8081/api/v1/servers/localhost/zones/nulldns.top./notify"))
+                .andExpect(method(HttpMethod.PUT))
+                .andRespond(req -> {
+                    throw new ResourceAccessException("Connection refused");
+                });
+
+        pdnsService.modifyPendingRecords(List.of(record), Status.ADD_PENDING);
+
+        verify(domainRecordService).setStatusActive(List.of(record));
+        verify(userDomainService).setStatusActive(domain);
+        mockServer.verify();
+    }
+
+    @Test
+    @DisplayName("NEW-08: 비활성(DELETE_PENDING/BANNED) 사용자의 addRecord 요청 시 도메인 락 전에 SecurityException을 던진다")
+    void addRecord_InactiveUser_ThrowsSecurityException() {
+        Long userId = 1L;
+        User deletingUser = User.builder().id(userId).status(UserStatus.DELETE_PENDING).maxDomains(10).build();
+        given(userService.getUserById(userId)).willReturn(deletingUser);
+
+        assertThatThrownBy(() -> pdnsService.addRecord("sub", "nulldns.top", "A", "1.2.3.4", userId))
+                .isInstanceOf(SecurityException.class)
+                .hasMessageContaining("활성 상태의 사용자");
+
+        verify(lockService).lock("pdns:user:1");
+        verify(lockService, never()).lock("pdns:sub.nulldns.top");
+        verify(lockService).unlock("pdns:user:1", "lock-token");
+    }
+
+    @Test
+    @DisplayName("NEW-08: 비활성(BANNED) 사용자의 deleteSubRecord 요청 시 도메인 락 전에 SecurityException을 던진다")
+    void deleteSubRecord_InactiveUser_ThrowsSecurityException() {
+        Long userId = 1L;
+        User sessionUser = User.builder().id(userId).status(UserStatus.ACTIVE).build();
+        User bannedUser = User.builder().id(userId).status(UserStatus.BANNED).build();
+        given(userService.getUserById(userId)).willReturn(bannedUser);
+
+        assertThatThrownBy(() -> pdnsService.deleteSubRecord(sessionUser, "sub", "nulldns.top"))
+                .isInstanceOf(SecurityException.class)
+                .hasMessageContaining("활성 상태의 사용자");
+
+        verify(lockService).lock("pdns:user:1");
+        verify(lockService, never()).lock("pdns:sub.nulldns.top");
+        verify(lockService).unlock("pdns:user:1", "lock-token");
+    }
+
+    @Test
+    @DisplayName("BUG-S2-05: deleteSubRecordsByUserId에서 일부 도메인 삭제 실패 시 모든 도메인 락 해제 후 IllegalStateException을 던진다")
+    void deleteSubRecordsByUserId_PartialFailure_UnlocksAllDomainsAndThrowsIllegalStateException() {
+        Long userId = 1L;
+        User user = User.builder().id(userId).build();
+        UserDomain okDomain = UserDomain.builder().id(101L).user(user).label("ok").zone("nulldns.top").status(Status.ACTIVE).build();
+        UserDomain failDomain = UserDomain.builder().id(102L).user(user).label("bad").zone("fail.top").status(Status.ACTIVE).build();
+        DomainRecord okRecord = DomainRecord.builder().id(1001L).userDomain(okDomain).recordType("A").content("1.2.3.4").status(Status.ACTIVE).build();
+        DomainRecord failRecord = DomainRecord.builder().id(1002L).userDomain(failDomain).recordType("A").content("5.6.7.8").status(Status.ACTIVE).build();
+
+        given(userDomainService.getUserDomains(userId)).willReturn(List.of(okDomain, failDomain));
+        given(domainRecordService.getRecordsByDomain(okDomain)).willReturn(List.of(okRecord));
+        given(domainRecordService.getRecordsByDomain(failDomain)).willReturn(List.of(failRecord));
+
+        mockServer.expect(requestTo("http://mock-pdns:8081/api/v1/servers/localhost/zones/nulldns.top."))
+                .andExpect(method(HttpMethod.PATCH))
+                .andRespond(withStatus(HttpStatus.NO_CONTENT));
+        mockServer.expect(requestTo("http://mock-pdns:8081/api/v1/servers/localhost/zones/nulldns.top./notify"))
+                .andExpect(method(HttpMethod.PUT))
+                .andRespond(withStatus(HttpStatus.OK));
+        mockServer.expect(requestTo("http://mock-pdns:8081/api/v1/servers/localhost/zones/fail.top."))
+                .andExpect(method(HttpMethod.PATCH))
+                .andRespond(withStatus(HttpStatus.INTERNAL_SERVER_ERROR));
+
+        assertThatThrownBy(() -> pdnsService.deleteSubRecordsByUserId(userId))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("일부 도메인 삭제에 실패");
+
+        verify(lockService).lock("pdns:ok.nulldns.top");
+        verify(lockService).lock("pdns:bad.fail.top");
+        verify(lockService).unlock("pdns:ok.nulldns.top", "lock-token");
+        verify(lockService).unlock("pdns:bad.fail.top", "lock-token");
+    }
+
+    @Test
+    @DisplayName("BUG-S2-05: deleteSubRecordsByUserId에서 모든 도메인 삭제 성공 시 모든 도메인 락을 정상 획득·해제한다")
+    void deleteSubRecordsByUserId_AllDeleted_UnlocksAllDomainLocks() {
+        Long userId = 1L;
+        User user = User.builder().id(userId).build();
+        UserDomain domain = UserDomain.builder().id(103L).user(user).label("All").zone("NullDNS.top").status(Status.ACTIVE).build();
+
+        given(userDomainService.getUserDomains(userId)).willReturn(List.of(domain));
+        given(domainRecordService.getRecordsByDomain(domain)).willReturn(List.of());
+
+        pdnsService.deleteSubRecordsByUserId(userId);
+
+        verify(lockService).lock("pdns:all.nulldns.top");
+        verify(userDomainService).deleteUserDomains(List.of(domain));
+        verify(lockService).unlock("pdns:all.nulldns.top", "lock-token");
     }
 }

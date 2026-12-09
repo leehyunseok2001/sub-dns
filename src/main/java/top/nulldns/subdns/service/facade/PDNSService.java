@@ -4,7 +4,6 @@ import jakarta.annotation.PostConstruct;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.hibernate.Hibernate;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.dao.ConcurrencyFailureException;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -19,6 +18,7 @@ import top.nulldns.subdns.config.finalconfig.Action;
 import top.nulldns.subdns.config.finalconfig.Event;
 import top.nulldns.subdns.config.finalconfig.PubSubChannel;
 import top.nulldns.subdns.config.finalconfig.Status;
+import top.nulldns.subdns.config.finalconfig.UserStatus;
 import top.nulldns.subdns.dto.PDNSDto;
 import top.nulldns.subdns.entity.DomainRecord;
 import top.nulldns.subdns.entity.User;
@@ -134,8 +134,6 @@ public class PDNSService {
         }
         content = formattedContent.trim();
 
-        User user = userService.getUserById(userId);
-
         String fullDomain = this.buildFullDomain(subDomain, zone);
 
         // 1. 사용자 단위 락 획득 (사용자당 동시 요청 제어 - 최대 개수 초과 방지)
@@ -143,6 +141,11 @@ public class PDNSService {
         String userLockValue = lockService.lock(userLockKey);
 
         try {
+            User user = userService.getUserById(userId);
+            if (user.getStatus() != UserStatus.ACTIVE) {
+                throw new SecurityException("활성 상태의 사용자만 도메인을 등록하거나 수정할 수 있습니다.");
+            }
+
             // 2. 도메인 단위 락 획득 (동일 도메인에 대한 동시 요청 제어 - 하이재킹 및 데이터 불일치 방지)
             String domainLockKey = LOCK_KEY_PREFIX + fullDomain;
             String domainLockValue = lockService.lock(domainLockKey);
@@ -172,10 +175,16 @@ public class PDNSService {
                             existingDomainOpt.get(), Status.DELETE_PENDING
                     );
                     if (!deletePendingRecords.isEmpty()) {
-                        boolean hasSameTypeDeletePending = deletePendingRecords.stream()
-                                .anyMatch(r -> type.equalsIgnoreCase(r.getRecordType()));
-                        boolean hasCnameDeletePending = deletePendingRecords.stream()
-                                .anyMatch(r -> "CNAME".equalsIgnoreCase(r.getRecordType()));
+                        boolean hasSameTypeDeletePending = false;
+                        boolean hasCnameDeletePending = false;
+                        for (DomainRecord record : deletePendingRecords) {
+                            if (type.equalsIgnoreCase(record.getRecordType())) {
+                                hasSameTypeDeletePending = true;
+                            }
+                            if ("CNAME".equalsIgnoreCase(record.getRecordType())) {
+                                hasCnameDeletePending = true;
+                            }
+                        }
                         if (hasSameTypeDeletePending || hasCnameDeletePending || type.equals("CNAME")) {
                             throw new IllegalStateException("삭제 대기 중인 레코드가 처리 완료된 후 다시 시도해주세요.");
                         }
@@ -321,16 +330,28 @@ public class PDNSService {
     public void deleteSubRecord(User user, String subDomain, String zone) {
         String fullDomain = this.buildFullDomain(subDomain, zone);
 
-        String key = LOCK_KEY_PREFIX + fullDomain;
-        String value = lockService.lock(key);
+        String userLockKey = LOCK_KEY_PREFIX + "user:" + user.getId();
+        String userLockValue = lockService.lock(userLockKey);
 
         try {
-            UserDomain userDomain = userDomainService.getUserDomain(user, subDomain, zone)
-                    .orElseThrow(() -> new NoSuchElementException("삭제하려는 도메인 보유 기록 없음"));
+            User currentUser = userService.getUserById(user.getId());
+            if (currentUser.getStatus() != UserStatus.ACTIVE) {
+                throw new SecurityException("활성 상태의 사용자만 도메인을 삭제할 수 있습니다.");
+            }
 
-            this.deleteUserDomains(List.of(userDomain));
+            String key = LOCK_KEY_PREFIX + fullDomain;
+            String value = lockService.lock(key);
+
+            try {
+                UserDomain userDomain = userDomainService.getUserDomain(currentUser, subDomain, zone)
+                        .orElseThrow(() -> new NoSuchElementException("삭제하려는 도메인 보유 기록 없음"));
+
+                this.deleteUserDomains(List.of(userDomain));
+            } finally {
+                lockService.unlock(key, value);
+            }
         } finally {
-            lockService.unlock(key, value);
+            lockService.unlock(userLockKey, userLockValue);
         }
     }
 
@@ -350,7 +371,14 @@ public class PDNSService {
             // 처리하기 전에 락 시작
             List<DomainRecord> canProcessRecords = new ArrayList<>();
             for (DomainRecord record : domainRecords) {
-                String fullDomain = record.getUserDomain().getFullDomain();
+                UserDomain userDomain = record.getUserDomain();
+                if (action.equals(Action.REPLACE) && userDomain.getStatus() == Status.DELETE_PENDING) {
+                    log.warn("삭제 대기(DELETE_PENDING) 도메인의 보류 레코드 반영 스킵: {} ({})",
+                            userDomain.getFullDomain(), record.getRecordType());
+                    continue;
+                }
+
+                String fullDomain = userDomain.getFullDomain();
                 String key = LOCK_KEY_PREFIX + fullDomain;
                 if (keyAndValues.containsKey(key)) {
                     // 이미 이번 배치에서 해당 도메인에 대한 락을 획득했으므로 그대로 통과
@@ -369,33 +397,32 @@ public class PDNSService {
                 keyAndValues.put(key, value);
             }
 
+            if (canProcessRecords.isEmpty()) {
+                return;
+            }
+
             // 이미 DB에 저장된 레코드 - PDNS에 반영하고 상태 수정
             List<DomainRecord> successRecords = this.actionSubRecordsInPDNS(canProcessRecords, action);
             log.info("{} 레코드 {}개 PDNS 반영 완료", status.name(), successRecords.size());
 
-            if (action.equals(Action.REPLACE)) {
+            if (action.equals(Action.REPLACE) && !successRecords.isEmpty()) {
                 domainRecordService.setStatusActive(successRecords);
-                for (DomainRecord record : successRecords) {
-                    if (record.getUserDomain() != null && record.getUserDomain().getStatus() != Status.ACTIVE) {
-                        userDomainService.setStatusActive(record.getUserDomain());
-                    }
-                }
-            } else if (action.equals(Action.DELETE)) {
-                domainRecordService.deleteRecords(successRecords);
-
-                Map<Object, UserDomain> affectedDomains = new LinkedHashMap<>();
+                Set<UserDomain> activatedDomains = new LinkedHashSet<>();
                 for (DomainRecord record : successRecords) {
                     UserDomain userDomain = record.getUserDomain();
-                    if (userDomain != null) {
-                        Object key = userDomain.getId() != null ? userDomain.getId() : userDomain;
-                        affectedDomains.putIfAbsent(key, userDomain);
+                    if (userDomain.getStatus() == Status.ADD_PENDING && activatedDomains.add(userDomain)) {
+                        userDomainService.setStatusActive(userDomain);
                     }
                 }
-                for (UserDomain userDomain : affectedDomains.values()) {
+            } else if (action.equals(Action.DELETE) && !successRecords.isEmpty()) {
+                domainRecordService.deleteRecords(successRecords);
+
+                Set<UserDomain> affectedDomains = new LinkedHashSet<>();
+                for (DomainRecord record : successRecords) {
+                    affectedDomains.add(record.getUserDomain());
+                }
+                for (UserDomain userDomain : affectedDomains) {
                     if (domainRecordService.getRecordsByDomain(userDomain).isEmpty()) {
-                        if (Hibernate.isInitialized(userDomain.getRecords())) {
-                            userDomain.getRecords().clear();
-                        }
                         userDomainService.deleteUserDomain(userDomain);
                     }
                 }
@@ -470,26 +497,10 @@ public class PDNSService {
         }
 
         if (!recordsToDeleteForFailedDomains.isEmpty()) {
-            for (UserDomain userDomain : recordsByDomain.keySet()) {
-                if (!fullyDeletedDomains.contains(userDomain)
-                        && Hibernate.isInitialized(userDomain.getRecords())) {
-                    userDomain.getRecords().removeAll(recordsToDeleteForFailedDomains);
-                }
-            }
             domainRecordService.deleteRecords(recordsToDeleteForFailedDomains);
         }
 
         if (!fullyDeletedDomains.isEmpty()) {
-            List<DomainRecord> recordsToDelete = new ArrayList<>();
-            for (UserDomain userDomain : fullyDeletedDomains) {
-                if (Hibernate.isInitialized(userDomain.getRecords())) {
-                    userDomain.getRecords().clear();
-                }
-                recordsToDelete.addAll(recordsByDomain.get(userDomain));
-            }
-            if (!recordsToDelete.isEmpty()) {
-                domainRecordService.deleteRecords(recordsToDelete);
-            }
             userDomainService.deleteUserDomains(fullyDeletedDomains);
         }
 
@@ -498,7 +509,32 @@ public class PDNSService {
 
     public void deleteSubRecordsByUserId(Long userId) {
         List<UserDomain> userDomains = userDomainService.getUserDomains(userId);
-        this.deleteUserDomains(userDomains);
+        if (userDomains.isEmpty()) {
+            return;
+        }
+
+        Map<String, String> domainLocks = new LinkedHashMap<>();
+        try {
+            for (UserDomain userDomain : userDomains) {
+                String fullDomain = this.buildFullDomain(
+                        userDomain.getLabel().trim().toLowerCase(),
+                        userDomain.getZone().trim().toLowerCase()
+                );
+                String key = LOCK_KEY_PREFIX + fullDomain;
+                if (!domainLocks.containsKey(key)) {
+                    domainLocks.put(key, lockService.lock(key));
+                }
+            }
+
+            List<UserDomain> deletedDomains = this.deleteUserDomains(userDomains);
+            if (deletedDomains.size() != userDomains.size()) {
+                throw new IllegalStateException("일부 도메인 삭제에 실패하여 계정 삭제를 중단했습니다.");
+            }
+        } finally {
+            for (Map.Entry<String, String> entry : domainLocks.entrySet()) {
+                lockService.unlock(entry.getKey(), entry.getValue());
+            }
+        }
     }
 
     /**
@@ -589,10 +625,14 @@ public class PDNSService {
         for (String zone : zoneRrsetsMap.keySet()) {
             try {
                 patchModifyRecord(zoneRrsetsMap.get(zone), zone);
-                notifyZone(zone);
             } catch (Exception e) {
                 log.error("존 {} 에 대한 레코드 {} 중 {} 작업 실패: {}", zone, zoneRrsetsMap.get(zone).size(), action.name(), e.toString());
                 continue;
+            }
+            try {
+                notifyZone(zone);
+            } catch (Exception e) {
+                log.warn("존 {} 에 대한 Master 반영은 성공했으나 NOTIFY 전송 중 예외 발생: {}", zone, e.toString());
             }
             successRecords.addAll(zoneRecordsMap.get(zone));
         }
