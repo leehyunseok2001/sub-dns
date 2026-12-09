@@ -2,6 +2,7 @@ package top.nulldns.subdns.service.domain;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.hibernate.Hibernate;
 import org.springframework.stereotype.Service;
 import top.nulldns.subdns.config.finalconfig.Status;
 import top.nulldns.subdns.dto.SubDomainDto;
@@ -30,7 +31,11 @@ public class DomainRecordService {
                 .ttl(ttl != null ? ttl : 3600)
                 .status(status)
                 .build();
-        return domainRecordRepository.save(record);
+        DomainRecord saved = domainRecordRepository.save(record);
+        if (Hibernate.isInitialized(userDomain) && Hibernate.isInitialized(userDomain.getRecords())) {
+            userDomain.addRecord(saved);
+        }
+        return saved;
     }
 
     public DomainRecord createRecord(UserDomain userDomain, String recordType, String content) {
@@ -79,11 +84,25 @@ public class DomainRecordService {
     }
 
     public void deleteRecord(DomainRecord record) {
+        detachFromInitializedParent(record);
         domainRecordRepository.delete(record);
     }
 
     public void deleteRecords(List<DomainRecord> records) {
+        if (records.isEmpty()) {
+            return;
+        }
+        for (DomainRecord record : records) {
+            detachFromInitializedParent(record);
+        }
         domainRecordRepository.deleteAll(records);
+    }
+
+    private void detachFromInitializedParent(DomainRecord record) {
+        UserDomain parent = record.getUserDomain();
+        if (parent != null && Hibernate.isInitialized(parent) && Hibernate.isInitialized(parent.getRecords())) {
+            parent.removeRecord(record);
+        }
     }
 
     public Optional<DomainRecord> getRecord(UserDomain userDomain, String recordType) {

@@ -20,7 +20,9 @@ import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 @ExtendWith(MockitoExtension.class)
@@ -66,6 +68,7 @@ class DomainRecordServiceTest {
         assertThat(captured.getContent()).isEqualTo("1.2.3.4");
         assertThat(captured.getTtl()).isEqualTo(1800);
         assertThat(captured.getStatus()).isEqualTo(Status.ACTIVE);
+        assertThat(userDomain.getRecords()).containsExactly(record);
     }
 
     @Test
@@ -373,5 +376,42 @@ class DomainRecordServiceTest {
         assertThat(result.get(0)[0]).isEqualTo("A");
         assertThat(result.get(0)[1]).isEqualTo(10L);
         verify(domainRecordRepository).countByRecordType();
+    }
+
+    @Test
+    @DisplayName("BUG-S1-02: deleteRecord 시 초기화된 부모 UserDomain 컬렉션에서도 레코드를 제거한다")
+    void deleteRecord_DetachesFromInitializedParent() {
+        // given
+        UserDomain userDomain = UserDomain.builder().id(1L).label("sub").zone("nulldns.top").build();
+        DomainRecord record = DomainRecord.builder().id(10L).recordType("A").content("1.2.3.4").build();
+        userDomain.addRecord(record);
+
+        // when
+        domainRecordService.deleteRecord(record);
+
+        // then
+        assertThat(userDomain.getRecords()).isEmpty();
+        verify(domainRecordRepository).delete(record);
+    }
+
+    @Test
+    @DisplayName("BUG-S1-02: deleteRecords 시 초기화된 부모 컬렉션에서 제거하고 빈 리스트는 건너뛴다")
+    void deleteRecords_DetachesFromInitializedParentAndSkipsEmpty() {
+        // given
+        UserDomain userDomain = UserDomain.builder().id(1L).label("sub").zone("nulldns.top").build();
+        DomainRecord r1 = DomainRecord.builder().id(10L).recordType("A").content("1.2.3.4").build();
+        DomainRecord r2 = DomainRecord.builder().id(11L).recordType("TXT").content("\"ok\"").build();
+        userDomain.addRecord(r1);
+        userDomain.addRecord(r2);
+
+        // when
+        domainRecordService.deleteRecords(List.of());
+        verify(domainRecordRepository, never()).deleteAll(anyList());
+
+        domainRecordService.deleteRecords(List.of(r1, r2));
+
+        // then
+        assertThat(userDomain.getRecords()).isEmpty();
+        verify(domainRecordRepository).deleteAll(List.of(r1, r2));
     }
 }

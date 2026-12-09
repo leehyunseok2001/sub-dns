@@ -19,12 +19,14 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.hibernate.Hibernate;
 import top.nulldns.subdns.config.finalconfig.Status;
 import top.nulldns.subdns.entity.base.BaseCreatedDateEntity;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 @Entity
 @Getter
@@ -113,6 +115,28 @@ public class UserDomain extends BaseCreatedDateEntity {
     }
 
     public void addRecord(DomainRecord record) {
-        this.records.add(record);
+        if (!this.records.contains(record)) {
+            this.records.add(record);
+        }
+        if (record.getUserDomain() != this) {
+            record.assignUserDomain(this);
+        }
+    }
+
+    public void removeRecord(DomainRecord record) {
+        this.records.remove(record);
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) return true;
+        if (o == null || Hibernate.getClass(this) != Hibernate.getClass(o)) return false;
+        UserDomain that = (UserDomain) o;
+        return this.getId() != null && Objects.equals(this.getId(), that.getId());
+    }
+
+    @Override
+    public int hashCode() {
+        return Hibernate.getClass(this).hashCode();
     }
 }

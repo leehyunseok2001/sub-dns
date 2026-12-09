@@ -17,8 +17,11 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.hibernate.Hibernate;
 import top.nulldns.subdns.config.finalconfig.Status;
 import top.nulldns.subdns.entity.base.BaseUpdatedDateEntity;
+
+import java.util.Objects;
 
 @Entity
 @Getter
@@ -84,5 +87,22 @@ public class DomainRecord extends BaseUpdatedDateEntity {
 
     public void changeToAddPending() {
         this.status = Status.ADD_PENDING;
+    }
+
+    public void assignUserDomain(UserDomain userDomain) {
+        this.userDomain = userDomain;
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) return true;
+        if (o == null || Hibernate.getClass(this) != Hibernate.getClass(o)) return false;
+        DomainRecord that = (DomainRecord) o;
+        return this.getId() != null && Objects.equals(this.getId(), that.getId());
+    }
+
+    @Override
+    public int hashCode() {
+        return Hibernate.getClass(this).hashCode();
     }
 }

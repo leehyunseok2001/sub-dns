@@ -162,16 +162,20 @@ class UserDomainRepositoryTest {
         domain.transferOwnership(testUser2);
         assertThat(domain.getUser().getId()).isEqualTo(testUser2.getId());
 
-        // 레코드 편의 추가
+        // 레코드 편의 추가·중복 방지·양방향 동기화 및 제거
         DomainRecord record = DomainRecord.builder()
-                .userDomain(domain)
                 .recordType("A")
                 .content("1.2.3.4")
                 .ttl(3600)
                 .status(Status.ACTIVE)
                 .build();
         domain.addRecord(record);
+        domain.addRecord(record);
         assertThat(domain.getRecords()).hasSize(1);
+        assertThat(record.getUserDomain()).isSameAs(domain);
+
+        domain.removeRecord(record);
+        assertThat(domain.getRecords()).isEmpty();
     }
 
     @Test
@@ -288,5 +292,29 @@ class UserDomainRepositoryTest {
         List<UserDomain> listResult = userDomainRepository.searchByFullDomain("nulldns.top");
         assertThat(listResult).hasSize(2);
         assertThat(listResult).allSatisfy(d -> assertThat(d.getUser().getProviderId()).isNotBlank());
+    }
+
+    @Test
+    @DisplayName("BUG-S1-02: UserDomain equals/hashCode는 Hibernate LAZY 프록시와 실제 엔티티 간에도 id 기준으로 동작한다")
+    void equalsAndHashCode_ProxySafeAndIdBased() {
+        UserDomain saved = userDomainRepository.saveAndFlush(UserDomain.builder()
+                .user(testUser1)
+                .label("proxycheck")
+                .zone("nulldns.top")
+                .expiryDate(LocalDate.now().plusMonths(6))
+                .status(Status.ACTIVE)
+                .build());
+        Long savedId = saved.getId();
+        entityManager.clear();
+
+        UserDomain proxy = entityManager.getEntityManager().getReference(UserDomain.class, savedId);
+        UserDomain loaded = userDomainRepository.findById(savedId).orElseThrow();
+        UserDomain unsaved1 = UserDomain.builder().user(testUser1).label("new1").zone("nulldns.top").build();
+        UserDomain unsaved2 = UserDomain.builder().user(testUser1).label("new1").zone("nulldns.top").build();
+
+        assertThat(loaded).isEqualTo(proxy);
+        assertThat(proxy).isEqualTo(loaded);
+        assertThat(loaded.hashCode()).isEqualTo(proxy.hashCode());
+        assertThat(unsaved1).isNotEqualTo(unsaved2);
     }
 }

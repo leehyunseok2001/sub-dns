@@ -350,4 +350,29 @@ class DomainRecordRepositoryTest {
         assertThat(userDomainRepository.findById(testDomain.getId())).isEmpty();
         assertThat(domainRecordRepository.findByUserDomainId(testDomain.getId())).isEmpty();
     }
+
+    @Test
+    @DisplayName("BUG-S1-02: DomainRecord equals/hashCode는 Hibernate LAZY 프록시와 실제 엔티티 간에도 id 기준으로 동작한다")
+    void equalsAndHashCode_ProxySafeAndIdBased() {
+        UserDomain reloadedDomain = userDomainRepository.findById(testDomain.getId()).orElseThrow();
+        DomainRecord saved = domainRecordRepository.saveAndFlush(DomainRecord.builder()
+                .userDomain(reloadedDomain)
+                .recordType("A")
+                .content("10.10.10.10")
+                .ttl(3600)
+                .status(Status.ACTIVE)
+                .build());
+        Long savedId = saved.getId();
+        entityManager.clear();
+
+        DomainRecord proxy = entityManager.getEntityManager().getReference(DomainRecord.class, savedId);
+        DomainRecord loaded = domainRecordRepository.findById(savedId).orElseThrow();
+        DomainRecord unsaved1 = DomainRecord.builder().userDomain(reloadedDomain).recordType("A").content("1.1.1.1").build();
+        DomainRecord unsaved2 = DomainRecord.builder().userDomain(reloadedDomain).recordType("A").content("1.1.1.1").build();
+
+        assertThat(loaded).isEqualTo(proxy);
+        assertThat(proxy).isEqualTo(loaded);
+        assertThat(loaded.hashCode()).isEqualTo(proxy.hashCode());
+        assertThat(unsaved1).isNotEqualTo(unsaved2);
+    }
 }
