@@ -18,9 +18,9 @@ public class WebConfig implements WebMvcConfigurer {
     public void addInterceptors(InterceptorRegistry registry) {
         registry.addInterceptor(bannedInterceptor)
                 .addPathPatterns("/**")
-                .excludePathPatterns("/banned", "/login", "/run-login", "/logout", "/css/**", "/js/**", "/assets/**", "/*.txt", "/*.xml", "/*.html", "/terms", "/privacy");
+                .excludePathPatterns("/banned", "/login", "/run-login", "/signup", "/logout", "/error", "/css/**", "/js/**", "/assets/**", "/*.txt", "/*.xml", "/*.html", "/terms", "/privacy");
 
         registry.addInterceptor(adminInterceptor)
-                .addPathPatterns("/admin/**");
+                .addPathPatterns("/admin/**", "/test", "/test/**");
     }
 }

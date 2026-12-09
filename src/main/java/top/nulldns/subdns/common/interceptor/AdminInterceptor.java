@@ -22,14 +22,13 @@ public class AdminInterceptor implements HandlerInterceptor {
 
         if (userId == null || !checkAdminService.isAdmin(userId)) {
             String acceptHeader = request.getHeader("Accept");
-            
-            // API 요청인 경우 403 Forbidden 반환
-            if (acceptHeader != null && acceptHeader.contains("application/json")) {
-                response.setStatus(HttpStatus.FORBIDDEN.value());
-                response.getWriter().write("{\"error\": \"Forbidden\", \"message\": \"Access Denied\"}");
-            } else {
-                // 일반 페이지 요청인 경우 메인으로 리다이렉트
+
+            if (acceptHeader != null && acceptHeader.contains("text/html")) {
                 response.sendRedirect("/");
+            } else {
+                response.setStatus(HttpStatus.FORBIDDEN.value());
+                response.setContentType("application/json;charset=UTF-8");
+                response.getWriter().write("{\"error\": \"Forbidden\", \"message\": \"Access Denied\"}");
             }
             return false;
         }

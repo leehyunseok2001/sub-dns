@@ -2,11 +2,13 @@ package top.nulldns.subdns.controller.view;
 
 import jakarta.servlet.http.HttpSession;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import top.nulldns.subdns.config.finalconfig.UserStatus;
 import top.nulldns.subdns.entity.User;
 import top.nulldns.subdns.service.domain.UserService;
 
@@ -22,14 +24,20 @@ public class AuthController {
 
     @GetMapping("/run-login")
     public String loginSuccess(OAuth2AuthenticationToken token, HttpSession session, Model model) {
+        if (token == null) {
+            return "redirect:/login";
+        }
+
         String provider = token.getAuthorizedClientRegistrationId();
         String providerId = token.getName();
 
         User user = userService.findUser(provider, providerId);
 
         if (user != null) {
-            if (user.isBanned()) {
-                return "redirect:/banned";
+            if (user.getStatus() != UserStatus.ACTIVE) {
+                session.invalidate();
+                SecurityContextHolder.clearContext();
+                return user.isBanned() ? "redirect:/banned" : "redirect:/login";
             }
             session.setAttribute("id", user.getProvider() + user.getProviderId());
             session.setAttribute("userId", user.getId());
@@ -56,8 +64,10 @@ public class AuthController {
             user = userService.signup(provider, providerId);
         }
 
-        if (user.isBanned()) {
-            return "redirect:/banned";
+        if (user.getStatus() != UserStatus.ACTIVE) {
+            session.invalidate();
+            SecurityContextHolder.clearContext();
+            return user.isBanned() ? "redirect:/banned" : "redirect:/login";
         }
 
         session.setAttribute("id", user.getProvider() + user.getProviderId());
@@ -65,6 +75,4 @@ public class AuthController {
 
         return "redirect:/";
     }
-
-
 }

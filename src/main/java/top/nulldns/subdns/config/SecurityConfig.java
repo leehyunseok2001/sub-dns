@@ -32,10 +32,10 @@ public class SecurityConfig {
                 )
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(PathRequest.toStaticResources().atCommonLocations()).permitAll()
-                        .requestMatchers("/", "/login", "/signup", "/banned", "/terms", "/privacy").permitAll()
+                        .requestMatchers("/", "/login", "/banned", "/terms", "/privacy", "/error").permitAll()
                         .requestMatchers("/api/available-domains/**", "/api/me").permitAll()
                         .requestMatchers("/robots.txt", "/sitemap.xml", "/ads.txt").permitAll()
-                        .requestMatchers("naver114d2366f4787248382a17a44f17b76b.html", "naver114d2366f4787248382a17a44f17b76b").permitAll()
+                        .requestMatchers("/naver114d2366f4787248382a17a44f17b76b.html", "/naver114d2366f4787248382a17a44f17b76b").permitAll()
                         .anyRequest().authenticated()
                 )
                 .exceptionHandling(exception -> exception
