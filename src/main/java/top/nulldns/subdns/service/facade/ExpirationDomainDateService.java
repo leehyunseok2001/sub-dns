@@ -10,6 +10,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
+import top.nulldns.subdns.common.vo.DomainZone;
 import top.nulldns.subdns.config.StorageProperties;
 import top.nulldns.subdns.config.finalconfig.Event;
 import top.nulldns.subdns.config.finalconfig.PubSubChannel;
@@ -28,7 +29,7 @@ public class ExpirationDomainDateService {
     private final StringRedisTemplate stringRedisTemplate;
     private final InstanceIdProvider instanceIdProvider;
 
-    private volatile HashMap<String, LocalDate> expiryDatesMap = new HashMap<>();
+    private volatile Map<DomainZone, LocalDate> expiryDatesMap = Map.of();
 
     @PostConstruct
     private void init() {
@@ -40,11 +41,12 @@ public class ExpirationDomainDateService {
         refreshMaxDomainDates(false);
     }
 
-    public LocalDate getDomainExpiryDate(String domain) {
-        if (!expiryDatesMap.containsKey(domain)) {
-            throw new IllegalArgumentException("Invalid domain: " + domain);
+    public LocalDate getDomainExpiryDate(DomainZone zone) {
+        LocalDate expiryDate = (zone == null) ? null : this.expiryDatesMap.get(zone);
+        if (expiryDate == null) {
+            throw new IllegalArgumentException("Invalid domain: " + zone);
         }
-        return this.expiryDatesMap.get(domain);
+        return expiryDate;
     }
 
     public void refreshMaxDomainDates(boolean isSendEvent) {
@@ -68,7 +70,7 @@ public class ExpirationDomainDateService {
         }
     }
 
-    private HashMap<String, LocalDate> getRefreshExpiryDatesMap() {
+    private Map<DomainZone, LocalDate> getRefreshExpiryDatesMap() {
         RestTemplate restTemplate = new RestTemplate();
         String url = storageProperties.getStaticUrl() + "/domains.json";
         ResponseEntity<Map<String, String>> responseEntity =
@@ -79,10 +81,20 @@ public class ExpirationDomainDateService {
             throw new RuntimeException("갱신하고자 받은 domains.json 내용이 비어있습니다");
         }
 
-        HashMap<String, LocalDate> newMap = new HashMap<>();
+        Map<DomainZone, LocalDate> newMap = new HashMap<>();
         for (Map.Entry<String, String> entry : response.entrySet()) {
-            newMap.put(entry.getKey(), LocalDate.parse(entry.getValue()));
+            if (entry.getKey() == null || entry.getValue() == null) {
+                continue;
+            }
+            try {
+                newMap.put(DomainZone.of(entry.getKey()), LocalDate.parse(entry.getValue()));
+            } catch (IllegalArgumentException e) {
+                log.warn("유효하지 않은 domains.json Zone 키 무시: {}", entry.getKey());
+            }
         }
-        return newMap;
+        if (newMap.isEmpty()) {
+            throw new RuntimeException("갱신하고자 받은 domains.json 내용이 비어있습니다");
+        }
+        return Map.copyOf(newMap);
     }
 }
