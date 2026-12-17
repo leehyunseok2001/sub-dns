@@ -9,6 +9,7 @@ import org.springframework.boot.test.autoconfigure.orm.jpa.TestEntityManager;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.test.context.TestPropertySource;
+import top.nulldns.subdns.common.vo.RecordType;
 import top.nulldns.subdns.config.JpaConfig;
 import top.nulldns.subdns.config.finalconfig.Status;
 import top.nulldns.subdns.config.finalconfig.UserStatus;
@@ -76,7 +77,7 @@ class DomainRecordRepositoryTest {
         UserDomain reloadedDomain = userDomainRepository.findById(testDomain.getId()).orElseThrow();
         DomainRecord record = DomainRecord.builder()
                 .userDomain(reloadedDomain)
-                .recordType("A")
+                .recordType(RecordType.A)
                 .content("192.168.0.1")
                 .ttl(3600)
                 .status(Status.ACTIVE)
@@ -90,7 +91,7 @@ class DomainRecordRepositoryTest {
         // then
         Optional<DomainRecord> found = domainRecordRepository.findById(saved.getId());
         assertThat(found).isPresent();
-        assertThat(found.get().getRecordType()).isEqualTo("A");
+        assertThat(found.get().getRecordType()).isEqualTo(RecordType.A);
         assertThat(found.get().getContent()).isEqualTo("192.168.0.1");
         assertThat(found.get().getTtl()).isEqualTo(3600);
         assertThat(found.get().getStatus()).isEqualTo(Status.ACTIVE);
@@ -105,7 +106,7 @@ class DomainRecordRepositoryTest {
 
         DomainRecord rec1 = DomainRecord.builder()
                 .userDomain(reloadedDomain)
-                .recordType("A")
+                .recordType(RecordType.A)
                 .content("1.1.1.1")
                 .ttl(3600)
                 .status(Status.ACTIVE)
@@ -114,7 +115,7 @@ class DomainRecordRepositoryTest {
 
         DomainRecord rec2 = DomainRecord.builder()
                 .userDomain(reloadedDomain)
-                .recordType("A")
+                .recordType(RecordType.A)
                 .content("2.2.2.2")
                 .ttl(3600)
                 .status(Status.ACTIVE)
@@ -132,7 +133,7 @@ class DomainRecordRepositoryTest {
         UserDomain reloadedDomain = userDomainRepository.findById(testDomain.getId()).orElseThrow();
         DomainRecord record = DomainRecord.builder()
                 .userDomain(reloadedDomain)
-                .recordType("CNAME")
+                .recordType(RecordType.CNAME)
                 .content("target.domain.com")
                 .ttl(1800)
                 .status(Status.ADD_PENDING)
@@ -169,7 +170,7 @@ class DomainRecordRepositoryTest {
 
         DomainRecord recA = DomainRecord.builder()
                 .userDomain(reloadedDomain)
-                .recordType("A")
+                .recordType(RecordType.A)
                 .content("10.0.0.1")
                 .ttl(3600)
                 .status(Status.ACTIVE)
@@ -177,7 +178,7 @@ class DomainRecordRepositoryTest {
 
         DomainRecord recAAAA = DomainRecord.builder()
                 .userDomain(reloadedDomain)
-                .recordType("AAAA")
+                .recordType(RecordType.AAAA)
                 .content("2001:db8::1")
                 .ttl(3600)
                 .status(Status.UPDATE_PENDING)
@@ -185,7 +186,7 @@ class DomainRecordRepositoryTest {
 
         DomainRecord recTXT = DomainRecord.builder()
                 .userDomain(reloadedDomain)
-                .recordType("TXT")
+                .recordType(RecordType.TXT)
                 .content("\"v=spf1 ~all\"")
                 .ttl(3600)
                 .status(Status.DELETE_PENDING)
@@ -211,30 +212,30 @@ class DomainRecordRepositoryTest {
                 .findByUserDomain_LabelAndUserDomain_ZoneAndStatusNot("recordtest", "nulldns.top", Status.DELETE_PENDING);
         assertThat(activeOnlyByLabelAndZone).hasSize(2);
         assertThat(activeOnlyByLabelAndZone).extracting(DomainRecord::getRecordType)
-                .containsExactlyInAnyOrder("A", "AAAA");
+                .containsExactlyInAnyOrder(RecordType.A, RecordType.AAAA);
 
         Optional<DomainRecord> foundA = domainRecordRepository
-                .findByUserDomainAndRecordType(domainForQuery, "A");
+                .findByUserDomainAndRecordType(domainForQuery, RecordType.A);
         assertThat(foundA).isPresent();
         assertThat(foundA.get().getContent()).isEqualTo("10.0.0.1");
 
-        Optional<DomainRecord> foundWithContent = domainRecordRepository
-                .findByUserDomainAndRecordTypeAndContent(domainForQuery, "TXT", "\"v=spf1 ~all\"");
-        assertThat(foundWithContent).isPresent();
-
         List<DomainRecord> updatePending = domainRecordRepository.findByStatus(Status.UPDATE_PENDING);
         assertThat(updatePending).hasSize(1);
-        assertThat(updatePending.get(0).getRecordType()).isEqualTo("AAAA");
+        assertThat(updatePending.get(0).getRecordType()).isEqualTo(RecordType.AAAA);
 
         List<DomainRecord> domainDeletePending = domainRecordRepository
                 .findByUserDomainAndStatus(domainForQuery, Status.DELETE_PENDING);
         assertThat(domainDeletePending).hasSize(1);
-        assertThat(domainDeletePending.get(0).getRecordType()).isEqualTo("TXT");
+        assertThat(domainDeletePending.get(0).getRecordType()).isEqualTo(RecordType.TXT);
 
         // 집계 쿼리 countByRecordType 검증
         List<Object[]> typeCounts = domainRecordRepository.countByRecordType();
         assertThat(typeCounts).isNotEmpty();
         assertThat(typeCounts).hasSize(3);
+        assertThat(typeCounts).extracting(row -> row[0])
+                .containsExactlyInAnyOrder(RecordType.A, RecordType.AAAA, RecordType.TXT);
+        assertThat(typeCounts).extracting(row -> row[1])
+                .containsOnly(1L);
     }
 
     @Test
@@ -251,7 +252,7 @@ class DomainRecordRepositoryTest {
         UserDomain reloadedDomain = userDomainRepository.findById(testDomain.getId()).orElseThrow();
         DomainRecord recA = DomainRecord.builder()
                 .userDomain(reloadedDomain)
-                .recordType("A")
+                .recordType(RecordType.A)
                 .content("10.0.0.1")
                 .ttl(3600)
                 .status(Status.ACTIVE)
@@ -261,9 +262,9 @@ class DomainRecordRepositoryTest {
 
         // when
         Optional<DomainRecord> ownerFound = domainRecordRepository
-                .findByUserAndLabelAndZoneAndRecordType(testUser, "recordtest", "nulldns.top", "A");
+                .findByUserAndLabelAndZoneAndRecordType(testUser, "recordtest", "nulldns.top", RecordType.A);
         Optional<DomainRecord> otherFound = domainRecordRepository
-                .findByUserAndLabelAndZoneAndRecordType(otherUser, "recordtest", "nulldns.top", "A");
+                .findByUserAndLabelAndZoneAndRecordType(otherUser, "recordtest", "nulldns.top", RecordType.A);
 
         // then
         assertThat(ownerFound).isPresent();
@@ -288,14 +289,14 @@ class DomainRecordRepositoryTest {
         UserDomain reloadedDomain1 = userDomainRepository.findById(testDomain.getId()).orElseThrow();
         DomainRecord rec1 = DomainRecord.builder()
                 .userDomain(reloadedDomain1)
-                .recordType("A")
+                .recordType(RecordType.A)
                 .content("1.1.1.1")
                 .ttl(3600)
                 .status(Status.ACTIVE)
                 .build();
         DomainRecord rec2 = DomainRecord.builder()
                 .userDomain(domain2)
-                .recordType("TXT")
+                .recordType(RecordType.TXT)
                 .content("\"hello\"")
                 .ttl(3600)
                 .status(Status.ACTIVE)
@@ -310,7 +311,7 @@ class DomainRecordRepositoryTest {
         // then
         assertThat(found).hasSize(2);
         assertThat(found).extracting(DomainRecord::getRecordType)
-                .containsExactlyInAnyOrder("A", "TXT");
+                .containsExactlyInAnyOrder(RecordType.A, RecordType.TXT);
     }
 
     @Test
@@ -320,14 +321,14 @@ class DomainRecordRepositoryTest {
         UserDomain reloadedDomain = userDomainRepository.findById(testDomain.getId()).orElseThrow();
         DomainRecord recA = DomainRecord.builder()
                 .userDomain(reloadedDomain)
-                .recordType("A")
+                .recordType(RecordType.A)
                 .content("10.0.0.1")
                 .ttl(3600)
                 .status(Status.DELETE_PENDING)
                 .build();
         DomainRecord recTxt = DomainRecord.builder()
                 .userDomain(reloadedDomain)
-                .recordType("TXT")
+                .recordType(RecordType.TXT)
                 .content("\"spf\"")
                 .ttl(3600)
                 .status(Status.DELETE_PENDING)
@@ -357,7 +358,7 @@ class DomainRecordRepositoryTest {
         UserDomain reloadedDomain = userDomainRepository.findById(testDomain.getId()).orElseThrow();
         DomainRecord saved = domainRecordRepository.saveAndFlush(DomainRecord.builder()
                 .userDomain(reloadedDomain)
-                .recordType("A")
+                .recordType(RecordType.A)
                 .content("10.10.10.10")
                 .ttl(3600)
                 .status(Status.ACTIVE)
@@ -367,8 +368,8 @@ class DomainRecordRepositoryTest {
 
         DomainRecord proxy = entityManager.getEntityManager().getReference(DomainRecord.class, savedId);
         DomainRecord loaded = domainRecordRepository.findById(savedId).orElseThrow();
-        DomainRecord unsaved1 = DomainRecord.builder().userDomain(reloadedDomain).recordType("A").content("1.1.1.1").build();
-        DomainRecord unsaved2 = DomainRecord.builder().userDomain(reloadedDomain).recordType("A").content("1.1.1.1").build();
+        DomainRecord unsaved1 = DomainRecord.builder().userDomain(reloadedDomain).recordType(RecordType.A).content("1.1.1.1").build();
+        DomainRecord unsaved2 = DomainRecord.builder().userDomain(reloadedDomain).recordType(RecordType.A).content("1.1.1.1").build();
 
         assertThat(loaded).isEqualTo(proxy);
         assertThat(proxy).isEqualTo(loaded);

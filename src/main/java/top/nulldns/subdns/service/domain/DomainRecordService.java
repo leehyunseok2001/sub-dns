@@ -4,6 +4,8 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.hibernate.Hibernate;
 import org.springframework.stereotype.Service;
+import top.nulldns.subdns.common.vo.FullDomain;
+import top.nulldns.subdns.common.vo.RecordType;
 import top.nulldns.subdns.config.finalconfig.Status;
 import top.nulldns.subdns.dto.SubDomainDto;
 import top.nulldns.subdns.entity.DomainRecord;
@@ -11,10 +13,10 @@ import top.nulldns.subdns.entity.User;
 import top.nulldns.subdns.entity.UserDomain;
 import top.nulldns.subdns.repository.DomainRecordRepository;
 
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
-import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -23,7 +25,10 @@ public class DomainRecordService {
 
     private final DomainRecordRepository domainRecordRepository;
 
-    public DomainRecord createRecord(UserDomain userDomain, String recordType, String content, Integer ttl, Status status) {
+    public DomainRecord createRecord(UserDomain userDomain, RecordType recordType, String content, Integer ttl, Status status) {
+        if (recordType == null) {
+            throw new IllegalArgumentException("레코드 타입은 필수입니다.");
+        }
         DomainRecord record = DomainRecord.builder()
                 .userDomain(userDomain)
                 .recordType(recordType)
@@ -38,7 +43,7 @@ public class DomainRecordService {
         return saved;
     }
 
-    public DomainRecord createRecord(UserDomain userDomain, String recordType, String content) {
+    public DomainRecord createRecord(UserDomain userDomain, RecordType recordType, String content) {
         return createRecord(userDomain, recordType, content, 3600, Status.ADD_PENDING);
     }
 
@@ -105,20 +110,36 @@ public class DomainRecordService {
         }
     }
 
-    public Optional<DomainRecord> getRecord(UserDomain userDomain, String recordType) {
+    public Optional<DomainRecord> getRecord(UserDomain userDomain, RecordType recordType) {
+        if (recordType == null) {
+            throw new IllegalArgumentException("레코드 타입은 필수입니다.");
+        }
         return domainRecordRepository.findByUserDomainAndRecordType(userDomain, recordType);
     }
 
-    public Optional<DomainRecord> getRecord(User user, String label, String zone, String recordType) {
-        return domainRecordRepository.findByUserAndLabelAndZoneAndRecordType(user, label, zone, recordType);
+    public Optional<DomainRecord> getRecord(User user, FullDomain fullDomain, RecordType recordType) {
+        if (recordType == null) {
+            throw new IllegalArgumentException("레코드 타입은 필수입니다.");
+        }
+        return domainRecordRepository.findByUserAndLabelAndZoneAndRecordType(
+                user, fullDomain.labelValue(), fullDomain.zoneValue(), recordType
+        );
     }
 
     public List<DomainRecord> getRecordsByDomain(UserDomain userDomain) {
         return domainRecordRepository.findByUserDomain(userDomain);
     }
 
-    public List<DomainRecord> getActiveRecordsByDomain(String label, String zone) {
-        return domainRecordRepository.findByUserDomain_LabelAndUserDomain_ZoneAndStatusNot(label, zone, Status.DELETE_PENDING);
+    public List<DomainRecord> getRecordsByDomain(FullDomain fullDomain) {
+        return domainRecordRepository.findByUserDomain_LabelAndUserDomain_Zone(
+                fullDomain.labelValue(), fullDomain.zoneValue()
+        );
+    }
+
+    public List<DomainRecord> getActiveRecordsByDomain(FullDomain fullDomain) {
+        return domainRecordRepository.findByUserDomain_LabelAndUserDomain_ZoneAndStatusNot(
+                fullDomain.labelValue(), fullDomain.zoneValue(), Status.DELETE_PENDING
+        );
     }
 
     public List<DomainRecord> getRecordsByDomainAndStatus(UserDomain userDomain, Status status) {
@@ -129,20 +150,28 @@ public class DomainRecordService {
         return domainRecordRepository.findByStatus(status);
     }
 
-    public Set<String> getRecordTypes(String label, String zone) {
+    public Set<RecordType> getRecordTypes(FullDomain fullDomain) {
         List<DomainRecord> records = domainRecordRepository
-                .findByUserDomain_LabelAndUserDomain_ZoneAndStatusNot(label, zone, Status.DELETE_PENDING);
-        return records.stream()
-                .map(DomainRecord::getRecordType)
-                .collect(Collectors.toSet());
+                .findByUserDomain_LabelAndUserDomain_ZoneAndStatusNot(
+                        fullDomain.labelValue(), fullDomain.zoneValue(), Status.DELETE_PENDING
+                );
+        Set<RecordType> types = EnumSet.noneOf(RecordType.class);
+        for (DomainRecord record : records) {
+            if (record.getRecordType() != null) {
+                types.add(record.getRecordType());
+            }
+        }
+        return types;
     }
 
-    public List<SubDomainDto> getRecordDTOs(String label, String zone) {
+    public List<SubDomainDto> getRecordDTOs(FullDomain fullDomain) {
         List<DomainRecord> records = domainRecordRepository
-                .findByUserDomain_LabelAndUserDomain_ZoneAndStatusNot(label, zone, Status.DELETE_PENDING);
-        String fullDomain = label + "." + zone;
+                .findByUserDomain_LabelAndUserDomain_ZoneAndStatusNot(
+                        fullDomain.labelValue(), fullDomain.zoneValue(), Status.DELETE_PENDING
+                );
+        String fullDomainValue = fullDomain.value();
         return records.stream()
-                .map(r -> new SubDomainDto(fullDomain, r.getRecordType(), r.getContent()))
+                .map(r -> new SubDomainDto(fullDomainValue, r.getRecordType(), r.getContent()))
                 .toList();
     }
 

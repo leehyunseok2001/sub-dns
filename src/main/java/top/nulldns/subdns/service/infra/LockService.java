@@ -5,6 +5,7 @@ import org.springframework.dao.ConcurrencyFailureException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
+import top.nulldns.subdns.common.vo.FullDomain;
 
 import java.time.Duration;
 import java.util.UUID;
@@ -15,7 +16,15 @@ public class LockService {
     private final StringRedisTemplate redisTemplate;
 
     private static final String LOCK_KEY_PREFIX = "lock:";
+    private static final String DOMAIN_LOCK_KEY_PREFIX = "pdns:";
     private static final Duration DEFAULT_TTL = Duration.ofSeconds(60);
+
+    public static String domainLockKey(FullDomain domain) {
+        if (domain == null) {
+            throw new IllegalArgumentException("도메인 정보가 비어있습니다.");
+        }
+        return DOMAIN_LOCK_KEY_PREFIX + domain.value();
+    }
 
     public String lock(String key) {
         return lock(key, DEFAULT_TTL);

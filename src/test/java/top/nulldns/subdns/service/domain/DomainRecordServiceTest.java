@@ -7,6 +7,8 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import top.nulldns.subdns.common.vo.FullDomain;
+import top.nulldns.subdns.common.vo.RecordType;
 import top.nulldns.subdns.config.finalconfig.Status;
 import top.nulldns.subdns.dto.SubDomainDto;
 import top.nulldns.subdns.entity.DomainRecord;
@@ -19,6 +21,7 @@ import java.util.Optional;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.BDDMockito.given;
@@ -42,7 +45,7 @@ class DomainRecordServiceTest {
         DomainRecord record = DomainRecord.builder()
                 .id(10L)
                 .userDomain(userDomain)
-                .recordType("A")
+                .recordType(RecordType.A)
                 .content("1.2.3.4")
                 .ttl(1800)
                 .status(Status.ACTIVE)
@@ -50,12 +53,12 @@ class DomainRecordServiceTest {
         given(domainRecordRepository.save(any(DomainRecord.class))).willReturn(record);
 
         // when
-        DomainRecord result = domainRecordService.createRecord(userDomain, "A", "1.2.3.4", 1800, Status.ACTIVE);
+        DomainRecord result = domainRecordService.createRecord(userDomain, RecordType.A, "1.2.3.4", 1800, Status.ACTIVE);
 
         // then
         assertThat(result).isNotNull();
         assertThat(result.getId()).isEqualTo(10L);
-        assertThat(result.getRecordType()).isEqualTo("A");
+        assertThat(result.getRecordType()).isEqualTo(RecordType.A);
         assertThat(result.getContent()).isEqualTo("1.2.3.4");
         assertThat(result.getTtl()).isEqualTo(1800);
         assertThat(result.getStatus()).isEqualTo(Status.ACTIVE);
@@ -64,7 +67,7 @@ class DomainRecordServiceTest {
         verify(domainRecordRepository).save(captor.capture());
         DomainRecord captured = captor.getValue();
         assertThat(captured.getUserDomain()).isEqualTo(userDomain);
-        assertThat(captured.getRecordType()).isEqualTo("A");
+        assertThat(captured.getRecordType()).isEqualTo(RecordType.A);
         assertThat(captured.getContent()).isEqualTo("1.2.3.4");
         assertThat(captured.getTtl()).isEqualTo(1800);
         assertThat(captured.getStatus()).isEqualTo(Status.ACTIVE);
@@ -79,7 +82,7 @@ class DomainRecordServiceTest {
         DomainRecord record = DomainRecord.builder()
                 .id(11L)
                 .userDomain(userDomain)
-                .recordType("TXT")
+                .recordType(RecordType.TXT)
                 .content("sample-text")
                 .ttl(3600)
                 .status(Status.ADD_PENDING)
@@ -87,7 +90,7 @@ class DomainRecordServiceTest {
         given(domainRecordRepository.save(any(DomainRecord.class))).willReturn(record);
 
         // when
-        DomainRecord result = domainRecordService.createRecord(userDomain, "TXT", "sample-text");
+        DomainRecord result = domainRecordService.createRecord(userDomain, RecordType.TXT, "sample-text");
 
         // then
         assertThat(result).isNotNull();
@@ -212,12 +215,12 @@ class DomainRecordServiceTest {
     void getRecord_ByUserDomainAndType_ReturnsOptional() {
         // given
         UserDomain userDomain = UserDomain.builder().id(1L).build();
-        DomainRecord record = DomainRecord.builder().id(5L).recordType("A").build();
-        given(domainRecordRepository.findByUserDomainAndRecordType(userDomain, "A"))
+        DomainRecord record = DomainRecord.builder().id(5L).recordType(RecordType.A).build();
+        given(domainRecordRepository.findByUserDomainAndRecordType(userDomain, RecordType.A))
                 .willReturn(Optional.of(record));
 
         // when
-        Optional<DomainRecord> result = domainRecordService.getRecord(userDomain, "A");
+        Optional<DomainRecord> result = domainRecordService.getRecord(userDomain, RecordType.A);
 
         // then
         assertThat(result).isPresent();
@@ -233,20 +236,20 @@ class DomainRecordServiceTest {
         UserDomain myDomain = UserDomain.builder().id(10L).user(user).label("sub").zone("nulldns.top").build();
         UserDomain otherDomain = UserDomain.builder().id(20L).user(otherUser).label("sub").zone("nulldns.top").build();
 
-        DomainRecord target = DomainRecord.builder().id(1L).userDomain(myDomain).recordType("A").content("1.1.1.1").build();
-        DomainRecord other = DomainRecord.builder().id(2L).userDomain(otherDomain).recordType("A").content("2.2.2.2").build();
+        DomainRecord target = DomainRecord.builder().id(1L).userDomain(myDomain).recordType(RecordType.A).content("1.1.1.1").build();
+        DomainRecord other = DomainRecord.builder().id(2L).userDomain(otherDomain).recordType(RecordType.A).content("2.2.2.2").build();
 
-        given(domainRecordRepository.findByUserAndLabelAndZoneAndRecordType(user, "sub", "nulldns.top", "A"))
+        given(domainRecordRepository.findByUserAndLabelAndZoneAndRecordType(user, "sub", "nulldns.top", RecordType.A))
                 .willReturn(Optional.of(target));
 
         // when
-        Optional<DomainRecord> result = domainRecordService.getRecord(user, "sub", "nulldns.top", "A");
+        Optional<DomainRecord> result = domainRecordService.getRecord(user, FullDomain.of("sub", "nulldns.top"), RecordType.A);
 
         // then
         assertThat(result).isPresent();
         assertThat(result.get().getId()).isEqualTo(1L);
         assertThat(result.get().getContent()).isEqualTo("1.1.1.1");
-        verify(domainRecordRepository).findByUserAndLabelAndZoneAndRecordType(user, "sub", "nulldns.top", "A");
+        verify(domainRecordRepository).findByUserAndLabelAndZoneAndRecordType(user, "sub", "nulldns.top", RecordType.A);
     }
 
     @Test
@@ -254,7 +257,7 @@ class DomainRecordServiceTest {
     void getRecordsByDomain_ByUserDomain_ReturnsList() {
         // given
         UserDomain userDomain = UserDomain.builder().id(1L).build();
-        List<DomainRecord> list = List.of(DomainRecord.builder().id(1L).recordType("A").build());
+        List<DomainRecord> list = List.of(DomainRecord.builder().id(1L).recordType(RecordType.A).build());
         given(domainRecordRepository.findByUserDomain(userDomain)).willReturn(list);
 
         // when
@@ -266,15 +269,34 @@ class DomainRecordServiceTest {
     }
 
     @Test
+    @DisplayName("getRecordsByDomain(fullDomain): DELETE_PENDING을 포함한 모든 상태의 레코드 목록을 조회한다")
+    void getRecordsByDomain_ByFullDomain_ReturnsAllRecordsIncludingDeletePending() {
+        // given
+        List<DomainRecord> list = List.of(
+                DomainRecord.builder().id(1L).recordType(RecordType.A).status(Status.ACTIVE).build(),
+                DomainRecord.builder().id(2L).recordType(RecordType.TXT).status(Status.DELETE_PENDING).build()
+        );
+        given(domainRecordRepository.findByUserDomain_LabelAndUserDomain_Zone("sub", "nulldns.top"))
+                .willReturn(list);
+
+        // when
+        List<DomainRecord> result = domainRecordService.getRecordsByDomain(FullDomain.of("sub", "nulldns.top"));
+
+        // then
+        assertThat(result).hasSize(2);
+        verify(domainRecordRepository).findByUserDomain_LabelAndUserDomain_Zone("sub", "nulldns.top");
+    }
+
+    @Test
     @DisplayName("getActiveRecordsByDomain(label, zone): DELETE_PENDING을 제외한 레코드 목록을 조회한다")
     void getActiveRecordsByDomain_ReturnsNonDeletePendingList() {
         // given
-        List<DomainRecord> list = List.of(DomainRecord.builder().id(1L).recordType("AAAA").build());
+        List<DomainRecord> list = List.of(DomainRecord.builder().id(1L).recordType(RecordType.AAAA).build());
         given(domainRecordRepository.findByUserDomain_LabelAndUserDomain_ZoneAndStatusNot("sub", "nulldns.top", Status.DELETE_PENDING))
                 .willReturn(list);
 
         // when
-        List<DomainRecord> result = domainRecordService.getActiveRecordsByDomain("sub", "nulldns.top");
+        List<DomainRecord> result = domainRecordService.getActiveRecordsByDomain(FullDomain.of("sub", "nulldns.top"));
 
         // then
         assertThat(result).hasSize(1);
@@ -318,19 +340,40 @@ class DomainRecordServiceTest {
     void getRecordTypes_ReturnsSetOfTypes() {
         // given
         List<DomainRecord> list = List.of(
-                DomainRecord.builder().id(1L).recordType("A").build(),
-                DomainRecord.builder().id(2L).recordType("TXT").build(),
-                DomainRecord.builder().id(3L).recordType("A").build()
+                DomainRecord.builder().id(1L).recordType(RecordType.A).build(),
+                DomainRecord.builder().id(2L).recordType(RecordType.TXT).build(),
+                DomainRecord.builder().id(3L).recordType(RecordType.A).build()
         );
         given(domainRecordRepository.findByUserDomain_LabelAndUserDomain_ZoneAndStatusNot("sub", "nulldns.top", Status.DELETE_PENDING))
                 .willReturn(list);
 
         // when
-        Set<String> types = domainRecordService.getRecordTypes("sub", "nulldns.top");
+        Set<RecordType> types = domainRecordService.getRecordTypes(FullDomain.of("sub", "nulldns.top"));
 
         // then
-        assertThat(types).containsExactlyInAnyOrder("A", "TXT");
+        assertThat(types).containsExactlyInAnyOrder(RecordType.A, RecordType.TXT);
         verify(domainRecordRepository).findByUserDomain_LabelAndUserDomain_ZoneAndStatusNot("sub", "nulldns.top", Status.DELETE_PENDING);
+    }
+
+    @Test
+    @DisplayName("createRecord 및 getRecord: recordType이 null이면 IllegalArgumentException을 던지고 리포지토리를 호출하지 않는다")
+    void nullRecordType_ThrowsIllegalArgumentException() {
+        User user = User.builder().id(1L).build();
+        UserDomain userDomain = UserDomain.builder().id(1L).build();
+        FullDomain fullDomain = FullDomain.of("sub", "nulldns.top");
+
+        assertThatThrownBy(() -> domainRecordService.createRecord(userDomain, null, "1.2.3.4", 3600, Status.ADD_PENDING))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> domainRecordService.createRecord(userDomain, null, "1.2.3.4"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> domainRecordService.getRecord(userDomain, null))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> domainRecordService.getRecord(user, fullDomain, null))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        verify(domainRecordRepository, never()).save(any());
+        verify(domainRecordRepository, never()).findByUserDomainAndRecordType(any(), any());
+        verify(domainRecordRepository, never()).findByUserAndLabelAndZoneAndRecordType(any(), any(), any(), any());
     }
 
     @Test
@@ -338,23 +381,23 @@ class DomainRecordServiceTest {
     void getRecordDTOs_ReturnsDtoList() {
         // given
         List<DomainRecord> list = List.of(
-                DomainRecord.builder().id(1L).recordType("A").content("1.2.3.4").build(),
-                DomainRecord.builder().id(2L).recordType("CNAME").content("target.com.").build()
+                DomainRecord.builder().id(1L).recordType(RecordType.A).content("1.2.3.4").build(),
+                DomainRecord.builder().id(2L).recordType(RecordType.CNAME).content("target.com.").build()
         );
         given(domainRecordRepository.findByUserDomain_LabelAndUserDomain_ZoneAndStatusNot("myhost", "nulldns.top", Status.DELETE_PENDING))
                 .willReturn(list);
 
         // when
-        List<SubDomainDto> dtos = domainRecordService.getRecordDTOs("myhost", "nulldns.top");
+        List<SubDomainDto> dtos = domainRecordService.getRecordDTOs(FullDomain.of("myhost", "nulldns.top"));
 
         // then
         verify(domainRecordRepository).findByUserDomain_LabelAndUserDomain_ZoneAndStatusNot("myhost", "nulldns.top", Status.DELETE_PENDING);
         assertThat(dtos).hasSize(2);
         assertThat(dtos.get(0).fullDomain()).isEqualTo("myhost.nulldns.top");
-        assertThat(dtos.get(0).type()).isEqualTo("A");
+        assertThat(dtos.get(0).type()).isEqualTo(RecordType.A);
         assertThat(dtos.get(0).content()).isEqualTo("1.2.3.4");
         assertThat(dtos.get(1).fullDomain()).isEqualTo("myhost.nulldns.top");
-        assertThat(dtos.get(1).type()).isEqualTo("CNAME");
+        assertThat(dtos.get(1).type()).isEqualTo(RecordType.CNAME);
         assertThat(dtos.get(1).content()).isEqualTo("target.com.");
     }
 
@@ -363,8 +406,8 @@ class DomainRecordServiceTest {
     void getRecordTypeStats_ReturnsStats() {
         // given
         List<Object[]> stats = List.of(
-                new Object[]{"A", 10L},
-                new Object[]{"TXT", 5L}
+                new Object[]{RecordType.A, 10L},
+                new Object[]{RecordType.TXT, 5L}
         );
         given(domainRecordRepository.countByRecordType()).willReturn(stats);
 
@@ -373,7 +416,7 @@ class DomainRecordServiceTest {
 
         // then
         assertThat(result).hasSize(2);
-        assertThat(result.get(0)[0]).isEqualTo("A");
+        assertThat(result.get(0)[0]).isEqualTo(RecordType.A);
         assertThat(result.get(0)[1]).isEqualTo(10L);
         verify(domainRecordRepository).countByRecordType();
     }
@@ -383,7 +426,7 @@ class DomainRecordServiceTest {
     void deleteRecord_DetachesFromInitializedParent() {
         // given
         UserDomain userDomain = UserDomain.builder().id(1L).label("sub").zone("nulldns.top").build();
-        DomainRecord record = DomainRecord.builder().id(10L).recordType("A").content("1.2.3.4").build();
+        DomainRecord record = DomainRecord.builder().id(10L).recordType(RecordType.A).content("1.2.3.4").build();
         userDomain.addRecord(record);
 
         // when
@@ -399,8 +442,8 @@ class DomainRecordServiceTest {
     void deleteRecords_DetachesFromInitializedParentAndSkipsEmpty() {
         // given
         UserDomain userDomain = UserDomain.builder().id(1L).label("sub").zone("nulldns.top").build();
-        DomainRecord r1 = DomainRecord.builder().id(10L).recordType("A").content("1.2.3.4").build();
-        DomainRecord r2 = DomainRecord.builder().id(11L).recordType("TXT").content("\"ok\"").build();
+        DomainRecord r1 = DomainRecord.builder().id(10L).recordType(RecordType.A).content("1.2.3.4").build();
+        DomainRecord r2 = DomainRecord.builder().id(11L).recordType(RecordType.TXT).content("\"ok\"").build();
         userDomain.addRecord(r1);
         userDomain.addRecord(r2);
 

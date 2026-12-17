@@ -1,4 +1,6 @@
 package top.nulldns.subdns.dto;
 
-public record SubDomainDto(String fullDomain, String type, String content) {
+import top.nulldns.subdns.common.vo.RecordType;
+
+public record SubDomainDto(String fullDomain, RecordType type, String content) {
 }

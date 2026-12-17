@@ -4,6 +4,7 @@ import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import top.nulldns.subdns.common.vo.RecordType;
 import top.nulldns.subdns.config.finalconfig.Status;
 import top.nulldns.subdns.entity.DomainRecord;
 import top.nulldns.subdns.entity.User;
@@ -29,9 +30,7 @@ public interface DomainRecordRepository extends JpaRepository<DomainRecord, Long
     @EntityGraph(attributePaths = {"userDomain"})
     List<DomainRecord> findByUserDomain_LabelAndUserDomain_ZoneAndStatusNot(String label, String zone, Status status);
 
-    Optional<DomainRecord> findByUserDomainAndRecordType(UserDomain userDomain, String recordType);
-
-    Optional<DomainRecord> findByUserDomainAndRecordTypeAndContent(UserDomain userDomain, String recordType, String content);
+    Optional<DomainRecord> findByUserDomainAndRecordType(UserDomain userDomain, RecordType recordType);
 
     @EntityGraph(attributePaths = {"userDomain"})
     List<DomainRecord> findByStatus(Status status);
@@ -43,7 +42,7 @@ public interface DomainRecordRepository extends JpaRepository<DomainRecord, Long
             @Param("user") User user,
             @Param("label") String label,
             @Param("zone") String zone,
-            @Param("recordType") String recordType
+            @Param("recordType") RecordType recordType
     );
 
     @Query("SELECT d.recordType, COUNT(d) FROM DomainRecord d GROUP BY d.recordType")

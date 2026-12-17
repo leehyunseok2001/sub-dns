@@ -20,6 +20,9 @@ import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import org.hibernate.Hibernate;
+import top.nulldns.subdns.common.vo.DomainLabel;
+import top.nulldns.subdns.common.vo.DomainZone;
+import top.nulldns.subdns.common.vo.FullDomain;
 import top.nulldns.subdns.config.finalconfig.Status;
 import top.nulldns.subdns.entity.base.BaseCreatedDateEntity;
 
@@ -71,6 +74,18 @@ public class UserDomain extends BaseCreatedDateEntity {
 
     public String getFullDomain() {
         return this.label + "." + this.zone;
+    }
+
+    public DomainLabel toDomainLabel() {
+        return DomainLabel.of(this.label);
+    }
+
+    public DomainZone toDomainZone() {
+        return DomainZone.of(this.zone);
+    }
+
+    public FullDomain toFullDomain() {
+        return FullDomain.of(this.label, this.zone);
     }
 
     public Long getUserId() {

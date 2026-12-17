@@ -6,6 +6,8 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
+import top.nulldns.subdns.common.vo.DomainZone;
+import top.nulldns.subdns.common.vo.RecordType;
 import top.nulldns.subdns.config.finalconfig.Status;
 import top.nulldns.subdns.entity.HaveSubDomain;
 import top.nulldns.subdns.entity.Member;
@@ -36,7 +38,7 @@ public class HaveSubDomainService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "도메인을 갱신할 수 없습니다. 갱신 가능 날짜가 아직 도래하지 않았습니다.");
         }
 
-        LocalDate maximumExpiryDate = expirationDomainDateService.getDomainExpiryDate(zone);
+        LocalDate maximumExpiryDate = expirationDomainDateService.getDomainExpiryDate(DomainZone.of(zone));
         for (HaveSubDomain s : subDomains) {
             s.renewDate(maximumExpiryDate);
         }
@@ -139,7 +141,7 @@ public class HaveSubDomainService {
         List<SubDomainDto> subDomains = new ArrayList<>();
         for (HaveSubDomain haveSubDomain : haveSubDomains) {
             subDomains.add(
-                    new SubDomainDto(fullDomain, haveSubDomain.getRecordType(), haveSubDomain.getContent())
+                    new SubDomainDto(fullDomain, RecordType.of(haveSubDomain.getRecordType()), haveSubDomain.getContent())
             );
         }
 

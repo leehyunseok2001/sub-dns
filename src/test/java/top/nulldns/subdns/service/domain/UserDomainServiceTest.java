@@ -13,6 +13,8 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
+import top.nulldns.subdns.common.vo.DomainZone;
+import top.nulldns.subdns.common.vo.FullDomain;
 import top.nulldns.subdns.config.finalconfig.Status;
 import top.nulldns.subdns.config.finalconfig.UserStatus;
 import top.nulldns.subdns.entity.User;
@@ -63,11 +65,11 @@ class UserDomainServiceTest {
         LocalDate maxDate = now.plusYears(1);
         given(userDomainRepository.findByUserAndLabelAndZone(user, "test", "nulldns.top"))
                 .willReturn(Optional.of(userDomain));
-        given(expirationDomainDateService.getDomainExpiryDate("nulldns.top"))
+        given(expirationDomainDateService.getDomainExpiryDate(DomainZone.of("nulldns.top")))
                 .willReturn(maxDate);
 
         // when
-        userDomainService.renewDate(user, "test", "nulldns.top");
+        userDomainService.renewDate(user, FullDomain.of("test", "nulldns.top"));
 
         // then
         assertThat(userDomain.getExpiryDate()).isEqualTo(currentExpiry.plusMonths(6));
@@ -83,7 +85,7 @@ class UserDomainServiceTest {
                 .willReturn(Optional.empty());
 
         // when & then
-        assertThatThrownBy(() -> userDomainService.renewDate(user, "test", "nulldns.top"))
+        assertThatThrownBy(() -> userDomainService.renewDate(user, FullDomain.of("test", "nulldns.top")))
                 .isInstanceOf(ResponseStatusException.class)
                 .matches(e -> ((ResponseStatusException) e).getStatusCode() == HttpStatus.FORBIDDEN)
                 .hasMessageContaining("도메인 소유자가 아닙니다.");
@@ -111,7 +113,7 @@ class UserDomainServiceTest {
                 .willReturn(Optional.of(userDomain));
 
         // when & then
-        assertThatThrownBy(() -> userDomainService.renewDate(user, "test", "nulldns.top"))
+        assertThatThrownBy(() -> userDomainService.renewDate(user, FullDomain.of("test", "nulldns.top")))
                 .isInstanceOf(ResponseStatusException.class)
                 .matches(e -> ((ResponseStatusException) e).getStatusCode() == HttpStatus.BAD_REQUEST)
                 .hasMessageContaining("갱신 가능 날짜가 아직 도래하지 않았습니다.");
@@ -136,7 +138,7 @@ class UserDomainServiceTest {
         given(userDomainRepository.save(any(UserDomain.class))).willReturn(createdDomain);
 
         // when
-        UserDomain result = userDomainService.createUserDomain(user, "myhost", "nulldns.top", expiry, Status.ADD_PENDING);
+        UserDomain result = userDomainService.createUserDomain(user, FullDomain.of("myhost", "nulldns.top"), expiry, Status.ADD_PENDING);
 
         // then
         assertThat(result).isNotNull();
@@ -165,7 +167,7 @@ class UserDomainServiceTest {
                 .willReturn(Optional.of(domain));
 
         // when
-        Optional<UserDomain> result = userDomainService.getUserDomain(user, "sub", "nulldns.top");
+        Optional<UserDomain> result = userDomainService.getUserDomain(user, FullDomain.of("sub", "nulldns.top"));
 
         // then
         assertThat(result).isPresent();
@@ -181,7 +183,7 @@ class UserDomainServiceTest {
                 .willReturn(Optional.of(domain));
 
         // when
-        Optional<UserDomain> result = userDomainService.getUserDomain("sub2", "nulldns.top");
+        Optional<UserDomain> result = userDomainService.getUserDomain(FullDomain.of("sub2", "nulldns.top"));
 
         // then
         assertThat(result).isPresent();
@@ -277,7 +279,7 @@ class UserDomainServiceTest {
                 .willReturn(Optional.of(domain));
 
         // when
-        LocalDate result = userDomainService.getExpiryDate(user, "test", "nulldns.top");
+        LocalDate result = userDomainService.getExpiryDate(user, FullDomain.of("test", "nulldns.top"));
 
         // then
         assertThat(result).isEqualTo(expiry);
@@ -292,7 +294,7 @@ class UserDomainServiceTest {
                 .willReturn(Optional.empty());
 
         // when
-        LocalDate result = userDomainService.getExpiryDate(user, "test", "nulldns.top");
+        LocalDate result = userDomainService.getExpiryDate(user, FullDomain.of("test", "nulldns.top"));
 
         // then
         assertThat(result).isNull();
@@ -306,7 +308,7 @@ class UserDomainServiceTest {
         given(userDomainRepository.existsByLabelAndZoneAndUser("test", "nulldns.top", user)).willReturn(true);
 
         // when
-        boolean isOwner = userDomainService.isOwnerOfDomain(user, "test", "nulldns.top");
+        boolean isOwner = userDomainService.isOwnerOfDomain(user, FullDomain.of("test", "nulldns.top"));
 
         // then
         assertThat(isOwner).isTrue();
@@ -320,8 +322,8 @@ class UserDomainServiceTest {
         given(userDomainRepository.existsByLabelAndZone("dup", "nulldns.top")).willReturn(true);
 
         // when & then
-        assertThat(userDomainService.canAddSubDomain("test", "nulldns.top")).isTrue();
-        assertThat(userDomainService.canAddSubDomain("dup", "nulldns.top")).isFalse();
+        assertThat(userDomainService.canAddSubDomain(FullDomain.of("test", "nulldns.top"))).isTrue();
+        assertThat(userDomainService.canAddSubDomain(FullDomain.of("dup", "nulldns.top"))).isFalse();
     }
 
     @Test
@@ -347,7 +349,7 @@ class UserDomainServiceTest {
         given(userDomainRepository.findByZone("nulldns.top")).willReturn(domains);
 
         // when
-        List<UserDomain> result = userDomainService.getDomainsByZone("nulldns.top");
+        List<UserDomain> result = userDomainService.getDomainsByZone(DomainZone.of("nulldns.top"));
 
         // then
         assertThat(result).hasSize(1);
@@ -449,7 +451,7 @@ class UserDomainServiceTest {
                 .willReturn(Optional.of(domain));
 
         // when
-        userDomainService.transferOwnership("test", "nulldns.top", newOwner);
+        userDomainService.transferOwnership(FullDomain.of("test", "nulldns.top"), newOwner);
 
         // then
         assertThat(domain.getUser()).isEqualTo(newOwner);
@@ -566,11 +568,11 @@ class UserDomainServiceTest {
         User bannedUser = User.builder().id(1L).status(UserStatus.BANNED).build();
         User deletingUser = User.builder().id(2L).status(UserStatus.DELETE_PENDING).build();
 
-        assertThatThrownBy(() -> userDomainService.renewDate(bannedUser, "test", "nulldns.top"))
+        assertThatThrownBy(() -> userDomainService.renewDate(bannedUser, FullDomain.of("test", "nulldns.top")))
                 .isInstanceOf(ResponseStatusException.class)
                 .matches(e -> ((ResponseStatusException) e).getStatusCode() == HttpStatus.FORBIDDEN);
 
-        assertThatThrownBy(() -> userDomainService.renewDate(deletingUser, "test", "nulldns.top"))
+        assertThatThrownBy(() -> userDomainService.renewDate(deletingUser, FullDomain.of("test", "nulldns.top")))
                 .isInstanceOf(ResponseStatusException.class)
                 .matches(e -> ((ResponseStatusException) e).getStatusCode() == HttpStatus.FORBIDDEN);
 

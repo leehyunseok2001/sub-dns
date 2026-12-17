@@ -5,6 +5,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.Builder;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
+import top.nulldns.subdns.common.vo.RecordType;
 
 import java.util.List;
 
@@ -20,8 +21,8 @@ public class PDNSDto {
     @Data
     @Builder
     public static class Rrset {
-        private String  name,   // fullDomain
-                        type;
+        private String name;    // fullDomain
+        private RecordType type;
 
         @Builder.Default
         private Integer ttl = 3600;

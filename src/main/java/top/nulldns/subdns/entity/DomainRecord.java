@@ -18,6 +18,7 @@ import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import org.hibernate.Hibernate;
+import top.nulldns.subdns.common.vo.RecordType;
 import top.nulldns.subdns.config.finalconfig.Status;
 import top.nulldns.subdns.entity.base.BaseUpdatedDateEntity;
 
@@ -47,8 +48,9 @@ public class DomainRecord extends BaseUpdatedDateEntity {
     @JoinColumn(name = "domain_id", referencedColumnName = "id", nullable = false)
     private UserDomain userDomain;
 
+    @Enumerated(EnumType.STRING)
     @Column(name = "record_type", nullable = false, length = 15)
-    private String recordType;
+    private RecordType recordType;
 
     @Column(name = "content", nullable = false)
     private String content;

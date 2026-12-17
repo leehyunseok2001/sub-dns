@@ -12,6 +12,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.test.context.TestPropertySource;
+import top.nulldns.subdns.common.vo.RecordType;
 import top.nulldns.subdns.config.JpaConfig;
 import top.nulldns.subdns.config.finalconfig.Status;
 import top.nulldns.subdns.config.finalconfig.UserStatus;
@@ -164,7 +165,7 @@ class UserDomainRepositoryTest {
 
         // 레코드 편의 추가·중복 방지·양방향 동기화 및 제거
         DomainRecord record = DomainRecord.builder()
-                .recordType("A")
+                .recordType(RecordType.A)
                 .content("1.2.3.4")
                 .ttl(3600)
                 .status(Status.ACTIVE)
