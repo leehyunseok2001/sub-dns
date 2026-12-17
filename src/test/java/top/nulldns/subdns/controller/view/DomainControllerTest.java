@@ -10,6 +10,8 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import top.nulldns.subdns.common.vo.FullDomain;
+import top.nulldns.subdns.common.vo.RecordType;
 import top.nulldns.subdns.entity.User;
 import top.nulldns.subdns.service.domain.UserDomainService;
 import top.nulldns.subdns.service.domain.UserService;
@@ -61,7 +63,8 @@ class DomainControllerTest {
         mockMvc.perform(get("/domains/detail"))
                 .andExpect(status().isOk())
                 .andExpect(view().name("domainDetail"))
-                .andExpect(model().attribute("isNew", true));
+                .andExpect(model().attribute("isNew", true))
+                .andExpect(model().attribute("recordTypes", RecordType.values()));
     }
 
     @Test
@@ -80,8 +83,8 @@ class DomainControllerTest {
         MockHttpSession session = createLoggedInSession(1L);
         User user = User.builder().id(1L).build();
         given(userService.getUserById(1L)).willReturn(user);
-        given(userDomainService.isOwnerOfDomain(user, "test", "nulldns.top")).willReturn(true);
-        given(userDomainService.canAddSubDomain("test", "nulldns.top")).willReturn(false);
+        given(userDomainService.isOwnerOfDomain(user, FullDomain.of("test", "nulldns.top"))).willReturn(true);
+        given(userDomainService.canAddSubDomain(FullDomain.of("test", "nulldns.top"))).willReturn(false);
 
         mockMvc.perform(get("/domains/detail")
                         .session(session)
@@ -91,7 +94,8 @@ class DomainControllerTest {
                 .andExpect(view().name("domainDetail"))
                 .andExpect(model().attribute("isNew", false))
                 .andExpect(model().attribute("subDomain", "test"))
-                .andExpect(model().attribute("zone", "nulldns.top"));
+                .andExpect(model().attribute("zone", "nulldns.top"))
+                .andExpect(model().attribute("recordTypes", RecordType.values()));
     }
 
     @Test
@@ -100,8 +104,8 @@ class DomainControllerTest {
         MockHttpSession session = createLoggedInSession(1L);
         User user = User.builder().id(1L).build();
         given(userService.getUserById(1L)).willReturn(user);
-        given(userDomainService.isOwnerOfDomain(user, "test", "nulldns.top")).willReturn(false);
-        given(userDomainService.canAddSubDomain("test", "nulldns.top")).willReturn(true);
+        given(userDomainService.isOwnerOfDomain(user, FullDomain.of("test", "nulldns.top"))).willReturn(false);
+        given(userDomainService.canAddSubDomain(FullDomain.of("test", "nulldns.top"))).willReturn(true);
 
         mockMvc.perform(get("/domains/detail")
                         .session(session)
@@ -109,7 +113,8 @@ class DomainControllerTest {
                         .param("zone", "nulldns.top"))
                 .andExpect(status().isOk())
                 .andExpect(view().name("domainDetail"))
-                .andExpect(model().attribute("isNew", true));
+                .andExpect(model().attribute("isNew", true))
+                .andExpect(model().attribute("recordTypes", RecordType.values()));
     }
 
     @Test
@@ -118,8 +123,8 @@ class DomainControllerTest {
         MockHttpSession session = createLoggedInSession(1L);
         User user = User.builder().id(1L).build();
         given(userService.getUserById(1L)).willReturn(user);
-        given(userDomainService.isOwnerOfDomain(user, "taken", "nulldns.top")).willReturn(false);
-        given(userDomainService.canAddSubDomain("taken", "nulldns.top")).willReturn(false);
+        given(userDomainService.isOwnerOfDomain(user, FullDomain.of("taken", "nulldns.top"))).willReturn(false);
+        given(userDomainService.canAddSubDomain(FullDomain.of("taken", "nulldns.top"))).willReturn(false);
 
         mockMvc.perform(get("/domains/detail")
                         .session(session)
@@ -127,5 +132,37 @@ class DomainControllerTest {
                         .param("zone", "nulldns.top"))
                 .andExpect(status().is3xxRedirection())
                 .andExpect(redirectedUrl("/domains"));
+    }
+
+    @Test
+    @DisplayName("domainDetail: 유효하지 않은 도메인 파라미터 시 /domains 로 리다이렉트")
+    void domainDetail_InvalidParams_RedirectsDomains() throws Exception {
+        MockHttpSession session = createLoggedInSession(1L);
+
+        mockMvc.perform(get("/domains/detail")
+                        .session(session)
+                        .param("subDomain", "bad!@#")
+                        .param("zone", "nulldns.top"))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(redirectedUrl("/domains"));
+    }
+
+    @Test
+    @DisplayName("domainDetail: 대문자 파라미터 시 정규화된 값을 모델에 전달한다")
+    void domainDetail_UppercaseParams_PassesNormalizedModelAttributes() throws Exception {
+        MockHttpSession session = createLoggedInSession(1L);
+        User user = User.builder().id(1L).build();
+        given(userService.getUserById(1L)).willReturn(user);
+        given(userDomainService.isOwnerOfDomain(user, FullDomain.of("test", "nulldns.top"))).willReturn(true);
+        given(userDomainService.canAddSubDomain(FullDomain.of("test", "nulldns.top"))).willReturn(false);
+
+        mockMvc.perform(get("/domains/detail")
+                        .session(session)
+                        .param("subDomain", "Test")
+                        .param("zone", "NullDNS.Top"))
+                .andExpect(status().isOk())
+                .andExpect(view().name("domainDetail"))
+                .andExpect(model().attribute("subDomain", "test"))
+                .andExpect(model().attribute("zone", "nulldns.top"));
     }
 }

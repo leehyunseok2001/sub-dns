@@ -6,6 +6,8 @@ import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import top.nulldns.subdns.common.vo.FullDomain;
+import top.nulldns.subdns.common.vo.RecordType;
 import top.nulldns.subdns.entity.User;
 import top.nulldns.subdns.service.domain.UserDomainService;
 import top.nulldns.subdns.service.domain.UserService;
@@ -37,21 +39,31 @@ public class DomainController {
                 return "redirect:/login";
             }
 
+            FullDomain fullDomain;
+            try {
+                fullDomain = FullDomain.of(subDomain, zone);
+            } catch (IllegalArgumentException e) {
+                return "redirect:/domains";
+            }
+
             User user = userService.getUserById(userId);
 
-            boolean isOwner = userDomainService.isOwnerOfDomain(user, subDomain, zone);
-            boolean canAdd = userDomainService.canAddSubDomain(subDomain, zone);
+            boolean isOwner = userDomainService.isOwnerOfDomain(user, fullDomain);
+            boolean canAdd = userDomainService.canAddSubDomain(fullDomain);
 
             if (!isOwner && !canAdd) {
                 return "redirect:/domains";
             }
 
             isNew = !isOwner;
+            subDomain = fullDomain.labelValue();
+            zone = fullDomain.zoneValue();
         }
 
         model.addAttribute("subDomain", subDomain);
         model.addAttribute("zone", zone);
         model.addAttribute("isNew", isNew);
+        model.addAttribute("recordTypes", RecordType.values());
         return "domainDetail";
     }
 }
