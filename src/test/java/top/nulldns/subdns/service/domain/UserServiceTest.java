@@ -69,8 +69,8 @@ class UserServiceTest {
     }
 
     @Test
-    @DisplayName("addUser: 신규 유저를 생성하여 저장하고 반환한다")
-    void addUser_ValidInput_SavesAndReturnsUser() {
+    @DisplayName("signup: 신규 유저를 생성하여 저장하고 반환한다")
+    void signup_ValidInput_SavesAndReturnsUser() {
         // given
         User savedUser = User.builder()
                 .id(1L)
@@ -82,7 +82,7 @@ class UserServiceTest {
         given(userRepository.save(any(User.class))).willReturn(savedUser);
 
         // when
-        User result = userService.addUser("GITHUB", "test-id");
+        User result = userService.signup("GITHUB", "test-id");
 
         // then
         assertThat(result).isNotNull();
@@ -97,27 +97,6 @@ class UserServiceTest {
         User captured = captor.getValue();
         assertThat(captured.getProvider()).isEqualTo("GITHUB");
         assertThat(captured.getProviderId()).isEqualTo("test-id");
-    }
-
-    @Test
-    @DisplayName("signup: addUser를 통해 신규 유저를 가입 처리한다")
-    void signup_DelegatesToAddUser() {
-        // given
-        User savedUser = User.builder()
-                .id(2L)
-                .provider("GOOGLE")
-                .providerId("google-sub")
-                .build();
-        given(userRepository.save(any(User.class))).willReturn(savedUser);
-
-        // when
-        User result = userService.signup("GOOGLE", "google-sub");
-
-        // then
-        assertThat(result).isNotNull();
-        assertThat(result.getId()).isEqualTo(2L);
-        assertThat(result.getProvider()).isEqualTo("GOOGLE");
-        verify(userRepository).save(any(User.class));
     }
 
     @Test

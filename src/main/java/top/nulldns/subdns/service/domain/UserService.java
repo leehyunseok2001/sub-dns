@@ -20,16 +20,12 @@ public class UserService {
         return userRepository.findByProviderAndProviderId(provider, providerId).orElse(null);
     }
 
-    public User addUser(String provider, String providerId) {
+    public User signup(String provider, String providerId) {
         User newUser = User.builder()
                 .provider(provider)
                 .providerId(providerId)
                 .build();
         return userRepository.save(newUser);
-    }
-
-    public User signup(String provider, String providerId) {
-        return addUser(provider, providerId);
     }
 
     public User getUserById(Long userId) {
