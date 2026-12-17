@@ -7,6 +7,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -14,6 +15,10 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import top.nulldns.subdns.common.vo.DomainLabel;
+import top.nulldns.subdns.common.vo.DomainZone;
+import top.nulldns.subdns.common.vo.FullDomain;
+import top.nulldns.subdns.common.vo.RecordType;
 import top.nulldns.subdns.dto.HaveDomainsDto;
 import top.nulldns.subdns.dto.PDNSDto;
 import top.nulldns.subdns.dto.SubDomainDto;
@@ -29,6 +34,7 @@ import top.nulldns.subdns.util.PDNSRecordValidator;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.NoSuchElementException;
 import java.util.Set;
 
@@ -47,16 +53,27 @@ public class PDNSRestController {
         return session.getAttribute("userId") != null && session.getAttribute("id") != null;
     }
 
+    @ExceptionHandler(IllegalArgumentException.class)
+    public ResponseEntity<Void> handleIllegalArgument(IllegalArgumentException e) {
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST).build();
+    }
+
     @PatchMapping("/update-record/{subDomain}/{zone}")
     public ResponseEntity<Void> updateRecord(HttpSession session, @PathVariable String subDomain, @PathVariable String zone) {
         if (!isLoggedIn(session)) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build(); // 로그인 필요
         }
 
+        FullDomain fullDomain = FullDomain.of(subDomain, zone);
         Long userId = (Long) session.getAttribute("userId");
 
         // throw new ResponseStatusException(STATUS, "MSG") 로 예외 넘어옴 - 로그 남길필요 없다고 판단하여 CATCH 안함
-        userDomainService.renewDate(userService.getUserById(userId), subDomain, zone);
+        try {
+            userDomainService.renewDate(userService.getUserById(userId), fullDomain);
+        } catch (IllegalArgumentException e) {
+            log.error("도메인 만료일 갱신 중 만료일 캐시 조회 실패 ({}): {}", fullDomain, e.toString());
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
+        }
 
         return ResponseEntity.ok().build();
     }
@@ -67,11 +84,13 @@ public class PDNSRestController {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
 
+        FullDomain fullDomain = FullDomain.of(subDomain, zone);
+
         Long userId = (Long) session.getAttribute("userId");
         User user = userService.getUserById(userId);
 
         try {
-            pdnsService.deleteSubRecord(user, subDomain, zone);
+            pdnsService.deleteSubRecord(user, fullDomain);
         } catch (NoSuchElementException e) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         } catch (Exception e) {
@@ -111,11 +130,7 @@ public class PDNSRestController {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
 
-        String label = subDomain == null ? "" : subDomain.trim().toLowerCase();
-        String normalizedZone = zone == null ? "" : zone.trim().toLowerCase();
-        if (label.isEmpty() || normalizedZone.isEmpty()) {
-            return ResponseEntity.status(HttpStatus.BAD_REQUEST).build();
-        }
+        FullDomain fullDomain = FullDomain.of(subDomain, zone);
 
         Long userId = (Long) session.getAttribute("userId");
         User user;
@@ -127,49 +142,57 @@ public class PDNSRestController {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
 
-        boolean isDomainOwner = userDomainService.isOwnerOfDomain(user, label, normalizedZone);
+        boolean isDomainOwner = userDomainService.isOwnerOfDomain(user, fullDomain);
         if (!isDomainOwner) {
-            boolean isAllowedZone = pdnsService.getCachedZoneNames().stream()
-                    .anyMatch(z -> z != null && z.getName() != null && z.getName().equalsIgnoreCase(normalizedZone));
-            if (!isAllowedZone) {
+            if (!pdnsService.isAllowZone(fullDomain.zone())) {
                 return ResponseEntity.status(HttpStatus.BAD_REQUEST).build();
             }
-            if (userDomainService.canAddSubDomain(label, normalizedZone)) {
+            if (userDomainService.canAddSubDomain(fullDomain)) {
                 return ResponseEntity.ok(Collections.emptyList());
             }
             return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         }
 
-        List<SubDomainDto> subDomains = domainRecordService.getRecordDTOs(label, normalizedZone);
+        List<SubDomainDto> subDomains = domainRecordService.getRecordDTOs(fullDomain);
 
         return ResponseEntity.ok(subDomains);
     }
 
     @GetMapping("/available-domains/{subDomain}")
     public ResponseEntity<PDNSDto.CanAddSubDomainZones> availableDomains(@PathVariable String subDomain, HttpSession session) {
-        if (subDomain != null) {
-            subDomain = subDomain.toLowerCase().trim();
+        DomainLabel label = null;
+        String displaySubDomain;
+        try {
+            label = DomainLabel.of(subDomain);
+            displaySubDomain = label.value();
+        } catch (IllegalArgumentException e) {
+            displaySubDomain = subDomain == null ? "" : subDomain.trim().toLowerCase(Locale.ROOT);
         }
+
         boolean isAdmin = checkAdminService.isAdmin((Long) session.getAttribute("userId"));
+        boolean isAllowDomain = label != null
+                && (isAdmin || PDNSRecordValidator.isValidLabel(label));
 
-        boolean isAllowDomain = isAdmin ? PDNSRecordValidator.isValidLabelAdmin(subDomain)
-                                        : PDNSRecordValidator.isValidLabel(subDomain);
-
-        Set<PDNSDto.ZoneName> zoneNames = pdnsService.getCachedZoneNames();
+        Set<DomainZone> zones = pdnsService.getCachedZones();
 
         PDNSDto.CanAddSubDomainZones canAddSubDomainZones = PDNSDto.CanAddSubDomainZones.builder()
-                .subDomain(subDomain)
+                .subDomain(displaySubDomain)
                 .zones(new ArrayList<>())
                 .build();
 
-        for (PDNSDto.ZoneName zone : zoneNames) {
-            String zoneName = zone.getName();
-
-            boolean canAdd = isAllowDomain && userDomainService.canAddSubDomain(subDomain, zoneName);
+        for (DomainZone zone : zones) {
+            boolean canAdd = false;
+            if (isAllowDomain) {
+                try {
+                    canAdd = userDomainService.canAddSubDomain(FullDomain.of(label, zone));
+                } catch (IllegalArgumentException ignored) {
+                    canAdd = false;
+                }
+            }
 
             canAddSubDomainZones.getZones().add(
                     PDNSDto.ZoneAddCapability.builder()
-                            .name(zoneName)
+                            .name(zone.value())
                             .canAdd(canAdd)
                             .build()
             );
@@ -186,7 +209,9 @@ public class PDNSRestController {
         Long userId = (Long) session.getAttribute("userId");
 
         try {
-            pdnsService.addRecord(request.getSubDomain(), request.getZone(), request.getType(), request.getContent(), userId);
+            FullDomain fullDomain = FullDomain.of(request.getSubDomain(), request.getZone());
+            RecordType recordType = RecordType.of(request.getType());
+            pdnsService.addRecord(fullDomain, recordType, request.getContent(), userId);
         } catch (NoSuchElementException e) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND).build();
         } catch (IllegalStateException e) {

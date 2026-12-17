@@ -8,10 +8,15 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.server.ResponseStatusException;
+import top.nulldns.subdns.common.vo.DomainZone;
+import top.nulldns.subdns.common.vo.FullDomain;
+import top.nulldns.subdns.common.vo.RecordType;
 import top.nulldns.subdns.config.finalconfig.Status;
 import top.nulldns.subdns.dto.PDNSDto;
 import top.nulldns.subdns.dto.SubDomainDto;
@@ -37,6 +42,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.willThrow;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
@@ -98,7 +104,42 @@ class PDNSRestControllerTest {
         mockMvc.perform(patch("/api/update-record/test/nulldns.top").session(session))
                 .andExpect(status().isOk());
 
-        verify(userDomainService).renewDate(user, "test", "nulldns.top");
+        verify(userDomainService).renewDate(user, FullDomain.of("test", "nulldns.top"));
+    }
+
+    @Test
+    @DisplayName("updateRecord: 유효하지 않은 라벨/존이면 400 반환")
+    void updateRecord_InvalidDomain_ReturnsBadRequest() throws Exception {
+        MockHttpSession session = createLoggedInSession(1L);
+
+        mockMvc.perform(patch("/api/update-record/{subDomain}/{zone}", "bad!@#", "nulldns.top").session(session))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    @DisplayName("updateRecord: 만료일 캐시 누락(IllegalArgumentException) 시 400이 아닌 500 반환")
+    void updateRecord_ExpiryCacheMissingIllegalArgument_ReturnsInternalServerError() throws Exception {
+        MockHttpSession session = createLoggedInSession(1L);
+        User user = User.builder().id(1L).build();
+        given(userService.getUserById(1L)).willReturn(user);
+        willThrow(new IllegalArgumentException("Invalid domain: nulldns.top"))
+                .given(userDomainService).renewDate(user, FullDomain.of("test", "nulldns.top"));
+
+        mockMvc.perform(patch("/api/update-record/test/nulldns.top").session(session))
+                .andExpect(status().isInternalServerError());
+    }
+
+    @Test
+    @DisplayName("updateRecord: 갱신 가능 기간 미도래(ResponseStatusException 400)는 400 반환 유지")
+    void updateRecord_NotRenewableResponseStatusException_ReturnsBadRequest() throws Exception {
+        MockHttpSession session = createLoggedInSession(1L);
+        User user = User.builder().id(1L).build();
+        given(userService.getUserById(1L)).willReturn(user);
+        willThrow(new ResponseStatusException(HttpStatus.BAD_REQUEST, "갱신 가능 날짜가 아직 도래하지 않았습니다."))
+                .given(userDomainService).renewDate(user, FullDomain.of("test", "nulldns.top"));
+
+        mockMvc.perform(patch("/api/update-record/test/nulldns.top").session(session))
+                .andExpect(status().isBadRequest());
     }
 
     @Test
@@ -118,7 +159,16 @@ class PDNSRestControllerTest {
         mockMvc.perform(delete("/api/delete-record/test/nulldns.top").session(session))
                 .andExpect(status().isNoContent());
 
-        verify(pdnsService).deleteSubRecord(user, "test", "nulldns.top");
+        verify(pdnsService).deleteSubRecord(user, FullDomain.of("test", "nulldns.top"));
+    }
+
+    @Test
+    @DisplayName("deleteRecord: 유효하지 않은 라벨/존이면 500이 아닌 400 반환")
+    void deleteRecord_InvalidDomain_ReturnsBadRequest() throws Exception {
+        MockHttpSession session = createLoggedInSession(1L);
+
+        mockMvc.perform(delete("/api/delete-record/{subDomain}/{zone}", "bad!@#", "nulldns.top").session(session))
+                .andExpect(status().isBadRequest());
     }
 
     @Test
@@ -127,7 +177,7 @@ class PDNSRestControllerTest {
         MockHttpSession session = createLoggedInSession(1L);
         User user = User.builder().id(1L).build();
         given(userService.getUserById(1L)).willReturn(user);
-        willThrow(new NoSuchElementException()).given(pdnsService).deleteSubRecord(user, "test", "nulldns.top");
+        willThrow(new NoSuchElementException()).given(pdnsService).deleteSubRecord(user, FullDomain.of("test", "nulldns.top"));
 
         mockMvc.perform(delete("/api/delete-record/test/nulldns.top").session(session))
                 .andExpect(status().isForbidden());
@@ -203,12 +253,12 @@ class PDNSRestControllerTest {
         MockHttpSession session = createLoggedInSession(1L);
         User user = User.builder().id(1L).build();
         given(userService.getUserById(1L)).willReturn(user);
-        given(userDomainService.isOwnerOfDomain(user, "sub", "nulldns.top")).willReturn(true);
+        given(userDomainService.isOwnerOfDomain(user, FullDomain.of("sub", "nulldns.top"))).willReturn(true);
 
         List<SubDomainDto> records = List.of(
-                new SubDomainDto("sub.nulldns.top", "A", "1.2.3.4")
+                new SubDomainDto("sub.nulldns.top", RecordType.A, "1.2.3.4")
         );
-        given(domainRecordService.getRecordDTOs("sub", "nulldns.top")).willReturn(records);
+        given(domainRecordService.getRecordDTOs(FullDomain.of("sub", "nulldns.top"))).willReturn(records);
 
         mockMvc.perform(get("/api/get-records/Sub/NullDNS.Top").session(session))
                 .andExpect(status().isOk())
@@ -224,10 +274,8 @@ class PDNSRestControllerTest {
         MockHttpSession session = createLoggedInSession(1L);
         User user = User.builder().id(1L).build();
         given(userService.getUserById(1L)).willReturn(user);
-        given(userDomainService.isOwnerOfDomain(user, "sub", "invalid.zone")).willReturn(false);
-        given(pdnsService.getCachedZoneNames()).willReturn(Set.of(
-                PDNSDto.ZoneName.builder().name("nulldns.top").build()
-        ));
+        given(userDomainService.isOwnerOfDomain(user, FullDomain.of("sub", "invalid.zone"))).willReturn(false);
+        given(pdnsService.isAllowZone(DomainZone.of("invalid.zone"))).willReturn(false);
 
         mockMvc.perform(get("/api/get-records/sub/invalid.zone").session(session))
                 .andExpect(status().isBadRequest());
@@ -239,11 +287,9 @@ class PDNSRestControllerTest {
         MockHttpSession session = createLoggedInSession(1L);
         User user = User.builder().id(1L).build();
         given(userService.getUserById(1L)).willReturn(user);
-        given(userDomainService.isOwnerOfDomain(user, "available", "nulldns.top")).willReturn(false);
-        given(pdnsService.getCachedZoneNames()).willReturn(Set.of(
-                PDNSDto.ZoneName.builder().name("nulldns.top").build()
-        ));
-        given(userDomainService.canAddSubDomain("available", "nulldns.top")).willReturn(true);
+        given(userDomainService.isOwnerOfDomain(user, FullDomain.of("available", "nulldns.top"))).willReturn(false);
+        given(pdnsService.isAllowZone(DomainZone.of("nulldns.top"))).willReturn(true);
+        given(userDomainService.canAddSubDomain(FullDomain.of("available", "nulldns.top"))).willReturn(true);
 
         mockMvc.perform(get("/api/get-records/available/nulldns.top").session(session))
                 .andExpect(status().isOk())
@@ -256,11 +302,9 @@ class PDNSRestControllerTest {
         MockHttpSession session = createLoggedInSession(1L);
         User user = User.builder().id(1L).build();
         given(userService.getUserById(1L)).willReturn(user);
-        given(userDomainService.isOwnerOfDomain(user, "taken", "nulldns.top")).willReturn(false);
-        given(pdnsService.getCachedZoneNames()).willReturn(Set.of(
-                PDNSDto.ZoneName.builder().name("nulldns.top").build()
-        ));
-        given(userDomainService.canAddSubDomain("taken", "nulldns.top")).willReturn(false);
+        given(userDomainService.isOwnerOfDomain(user, FullDomain.of("taken", "nulldns.top"))).willReturn(false);
+        given(pdnsService.isAllowZone(DomainZone.of("nulldns.top"))).willReturn(true);
+        given(userDomainService.canAddSubDomain(FullDomain.of("taken", "nulldns.top"))).willReturn(false);
 
         mockMvc.perform(get("/api/get-records/taken/nulldns.top").session(session))
                 .andExpect(status().isForbidden());
@@ -271,15 +315,76 @@ class PDNSRestControllerTest {
     void availableDomains_ReturnsCapability() throws Exception {
         MockHttpSession session = createLoggedInSession(1L);
         given(checkAdminService.isAdmin(1L)).willReturn(false);
-        given(pdnsService.getCachedZoneNames()).willReturn(Set.of(
-                PDNSDto.ZoneName.builder().name("nulldns.top").build()
-        ));
-        given(userDomainService.canAddSubDomain("mycoolservice", "nulldns.top")).willReturn(true);
+        given(pdnsService.getCachedZones()).willReturn(Set.of(DomainZone.of("nulldns.top")));
+        given(userDomainService.canAddSubDomain(FullDomain.of("mycoolservice", "nulldns.top"))).willReturn(true);
 
         mockMvc.perform(get("/api/available-domains/mycoolservice").session(session))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.subDomain").value("mycoolservice"))
                 .andExpect(jsonPath("$.zones[0].name").value("nulldns.top"))
+                .andExpect(jsonPath("$.zones[0].canAdd").value(true));
+    }
+
+    @Test
+    @DisplayName("availableDomains: 특수문자 라벨도 400이 아닌 200 OK와 canAdd=false를 반환한다")
+    void availableDomains_InvalidLabel_ReturnsOkWithCanAddFalse() throws Exception {
+        MockHttpSession session = createLoggedInSession(1L);
+        given(checkAdminService.isAdmin(1L)).willReturn(false);
+        given(pdnsService.getCachedZones()).willReturn(Set.of(DomainZone.of("nulldns.top")));
+
+        mockMvc.perform(get("/api/available-domains/my@bad").session(session))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.subDomain").value("my@bad"))
+                .andExpect(jsonPath("$.zones[0].name").value("nulldns.top"))
+                .andExpect(jsonPath("$.zones[0].canAdd").value(false));
+    }
+
+    @Test
+    @DisplayName("availableDomains: 63자 라벨과 긴 존 조합이 253자를 초과해도 200 OK와 canAdd=false를 반환한다")
+    void availableDomains_TotalLengthExceeds253_ReturnsOkWithCanAddFalse() throws Exception {
+        MockHttpSession session = createLoggedInSession(1L);
+        String label63 = "a".repeat(63);
+        String zone190 = "b".repeat(63) + "." + "c".repeat(62) + "." + "d".repeat(63);
+        given(checkAdminService.isAdmin(1L)).willReturn(false);
+        given(pdnsService.getCachedZones()).willReturn(Set.of(DomainZone.of(zone190)));
+
+        mockMvc.perform(get("/api/available-domains/" + label63).session(session))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.zones[0].name").value(zone190))
+                .andExpect(jsonPath("$.zones[0].canAdd").value(false));
+    }
+
+    @Test
+    @DisplayName("availableDomains: 일반 사용자는 다단계/와일드카드 라벨이 200 OK와 canAdd=false로 차단된다")
+    void availableDomains_NormalUserMultiLevelOrWildcard_ReturnsCanAddFalse() throws Exception {
+        MockHttpSession session = createLoggedInSession(1L);
+        given(checkAdminService.isAdmin(1L)).willReturn(false);
+        given(pdnsService.getCachedZones()).willReturn(Set.of(DomainZone.of("nulldns.top")));
+
+        mockMvc.perform(get("/api/available-domains/{subDomain}", "*.sub").session(session))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.zones[0].canAdd").value(false));
+
+        mockMvc.perform(get("/api/available-domains/{subDomain}", "a.b").session(session))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.zones[0].canAdd").value(false));
+    }
+
+    @Test
+    @DisplayName("availableDomains: 관리자는 다단계/와일드카드 라벨이 등록 가능하면 canAdd=true를 반환한다")
+    void availableDomains_AdminMultiLevelOrWildcard_ReturnsCanAddTrue() throws Exception {
+        MockHttpSession session = createLoggedInSession(1L);
+        given(checkAdminService.isAdmin(1L)).willReturn(true);
+        given(pdnsService.getCachedZones()).willReturn(Set.of(DomainZone.of("nulldns.top")));
+        given(userDomainService.canAddSubDomain(FullDomain.of("*.sub", "nulldns.top"))).willReturn(true);
+        given(userDomainService.canAddSubDomain(FullDomain.of("a.b", "nulldns.top"))).willReturn(true);
+
+        mockMvc.perform(get("/api/available-domains/{subDomain}", "*.sub").session(session))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.zones[0].canAdd").value(true));
+
+        mockMvc.perform(get("/api/available-domains/{subDomain}", "a.b").session(session))
+                .andExpect(status().isOk())
                 .andExpect(jsonPath("$.zones[0].canAdd").value(true));
     }
 
@@ -314,6 +419,64 @@ class PDNSRestControllerTest {
                         .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isCreated());
 
-        verify(pdnsService).addRecord("myhost", "nulldns.top", "A", "1.1.1.1", 1L);
+        verify(pdnsService).addRecord(FullDomain.of("myhost", "nulldns.top"), RecordType.A, "1.1.1.1", 1L);
+    }
+
+    @Test
+    @DisplayName("addRecord: 소문자·공백 포함 타입도 RecordType으로 정규화되어 201 Created 반환")
+    void addRecord_LowercaseAndTrimmedType_ReturnsCreated() throws Exception {
+        MockHttpSession session = createLoggedInSession(1L);
+        PDNSDto.AddRecordRequest request = new PDNSDto.AddRecordRequest();
+        request.setSubDomain("myhost");
+        request.setZone("nulldns.top");
+        request.setType(" a ");
+        request.setContent("1.1.1.1");
+
+        mockMvc.perform(post("/api/add-record")
+                        .session(session)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isCreated());
+
+        verify(pdnsService).addRecord(FullDomain.of("myhost", "nulldns.top"), RecordType.A, "1.1.1.1", 1L);
+    }
+
+    @Test
+    @DisplayName("addRecord: 미지원·공백·null 타입 요청 시 서비스 미호출 및 400 Bad Request 반환")
+    void addRecord_InvalidRecordType_ReturnsBadRequest() throws Exception {
+        MockHttpSession session = createLoggedInSession(1L);
+
+        for (String invalidType : new String[]{"MX", "   ", null}) {
+            PDNSDto.AddRecordRequest request = new PDNSDto.AddRecordRequest();
+            request.setSubDomain("myhost");
+            request.setZone("nulldns.top");
+            request.setType(invalidType);
+            request.setContent("1.1.1.1");
+
+            mockMvc.perform(post("/api/add-record")
+                            .session(session)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(request)))
+                    .andExpect(status().isBadRequest());
+        }
+
+        verifyNoInteractions(pdnsService);
+    }
+
+    @Test
+    @DisplayName("addRecord: 유효하지 않은 라벨/존 요청 시 400 Bad Request 반환")
+    void addRecord_InvalidDomain_ReturnsBadRequest() throws Exception {
+        MockHttpSession session = createLoggedInSession(1L);
+        PDNSDto.AddRecordRequest request = new PDNSDto.AddRecordRequest();
+        request.setSubDomain("bad..label");
+        request.setZone("nulldns.top");
+        request.setType("A");
+        request.setContent("1.1.1.1");
+
+        mockMvc.perform(post("/api/add-record")
+                        .session(session)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isBadRequest());
     }
 }
