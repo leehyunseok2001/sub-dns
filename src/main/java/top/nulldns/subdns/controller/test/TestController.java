@@ -8,11 +8,13 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseBody;
 import top.nulldns.subdns.SubDNSScheduler;
+import top.nulldns.subdns.common.vo.DomainLabel;
+import top.nulldns.subdns.common.vo.DomainZone;
+import top.nulldns.subdns.common.vo.FullDomain;
+import top.nulldns.subdns.common.vo.RecordType;
 import top.nulldns.subdns.entity.DomainRecord;
 import top.nulldns.subdns.entity.User;
 import top.nulldns.subdns.entity.UserDomain;
-import top.nulldns.subdns.repository.DomainRecordRepository;
-import top.nulldns.subdns.repository.UserDomainRepository;
 import top.nulldns.subdns.service.domain.CheckAdminService;
 import top.nulldns.subdns.service.domain.DomainRecordService;
 import top.nulldns.subdns.service.domain.UserDomainService;
@@ -23,6 +25,7 @@ import top.nulldns.subdns.service.facade.PDNSService;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Random;
@@ -38,13 +41,11 @@ public class TestController {
     private final AuthService authService;
     private final CheckAdminService checkAdminService;
     private final SubDNSScheduler subDNSScheduler;
-    private final UserDomainRepository userDomainRepository;
-    private final DomainRecordRepository domainRecordRepository;
     private final UserDomainService userDomainService;
     private final DomainRecordService domainRecordService;
 
     private static final String TEST_PROVIDER = "test_provider";
-    private static final String TEST_ZONE = "nulldns.top"; // Assuming this is one of the cachedZoneNames
+    private static final DomainZone TEST_ZONE = DomainZone.of("nulldns.top"); // Assuming this is one of the cachedZones
     private static final int MAX_TEST_RECORDS = 10;
 
     @GetMapping("/test")
@@ -143,7 +144,7 @@ public class TestController {
 
         String testProviderId = UUID.randomUUID().toString();
         Long testUserId = null;
-        List<String> registeredLabels = new ArrayList<>();
+        List<FullDomain> registeredDomains = new ArrayList<>();
         User testUser = null;
 
         log.info("통합 테스트 실행 시작 (선택된 스텝: {})", runAll ? "전체" : steps);
@@ -167,16 +168,16 @@ public class TestController {
                 appendHeader(resultBuilder, "2. 도메인 대량 등록 테스트 (최대 " + MAX_TEST_RECORDS + "개)");
                 for (int i = 0; i < MAX_TEST_RECORDS; i++) {
                     String subDomainLabel = "test-" + generateRandomString(5);
-                    String fullDomain = subDomainLabel + "." + TEST_ZONE;
+                    FullDomain fullDomain = FullDomain.of(DomainLabel.of(subDomainLabel), TEST_ZONE);
                     String content = "1.1.1." + (i + 1);
                     try {
-                        pdnsService.addRecord(subDomainLabel, TEST_ZONE, "A", content, testUserId);
-                        registeredLabels.add(subDomainLabel);
+                        pdnsService.addRecord(fullDomain, RecordType.A, content, testUserId);
+                        registeredDomains.add(fullDomain);
                         appendResult(resultBuilder, true, String.format("도메인 등록 성공: %s (%s)", fullDomain, content));
                         
                         // 첫 번째 도메인 등록 시 만료일(동적 갱신 로직) 적용 검증
                         if (i == 0) {
-                            UserDomain createdDomain = userDomainRepository.findByUserAndLabelAndZone(testUser, subDomainLabel, TEST_ZONE).orElse(null);
+                            UserDomain createdDomain = userDomainService.getUserDomain(testUser, fullDomain).orElse(null);
                             if (createdDomain != null && createdDomain.getExpiryDate() != null) {
                                 appendResult(resultBuilder, true, "만료일 동적 설정 로직 확인 성공 (설정된 만료일: " + createdDomain.getExpiryDate() + ")");
                             } else {
@@ -188,7 +189,7 @@ public class TestController {
                     }
                     Thread.sleep(50);
                 }
-                appendResult(resultBuilder, true, String.format("대량 등록 테스트 완료 (총 %d개 등록됨)", registeredLabels.size()));
+                appendResult(resultBuilder, true, String.format("대량 등록 테스트 완료 (총 %d개 등록됨)", registeredDomains.size()));
             }
 
             // 3. 도메인 등록 (최대 개수 초과 시도)
@@ -196,7 +197,7 @@ public class TestController {
                 appendHeader(resultBuilder, "3. 최대 레코드 수 초과 검증");
                 String overflowSubDomain = "overflow-" + generateRandomString(5);
                 try {
-                    pdnsService.addRecord(overflowSubDomain, TEST_ZONE, "A", "9.9.9.9", testUserId);
+                    pdnsService.addRecord(FullDomain.of(DomainLabel.of(overflowSubDomain), TEST_ZONE), RecordType.A, "9.9.9.9", testUserId);
                     appendResult(resultBuilder, false, "최대 개수 초과 시도 - 예상치 못한 성공 (버그 의심)");
                 } catch (IllegalStateException e) {
                     if (e.toString().contains("최대 레코드 수 초과")) {
@@ -211,12 +212,11 @@ public class TestController {
             // 4. 도메인 삭제 시도 (2개)
             if (runAll || steps.contains(4)) {
                 appendHeader(resultBuilder, "4. 도메인 삭제 기능 테스트");
-                if (registeredLabels.size() >= 2) {
+                if (registeredDomains.size() >= 2) {
                     for (int i = 0; i < 2; i++) {
-                        String labelToDelete = registeredLabels.remove(0);
-                        String domainToDelete = labelToDelete + "." + TEST_ZONE;
+                        FullDomain domainToDelete = registeredDomains.remove(0);
                         try {
-                            pdnsService.deleteSubRecord(testUser, labelToDelete, TEST_ZONE);
+                            pdnsService.deleteSubRecord(testUser, domainToDelete);
                             appendResult(resultBuilder, true, "도메인 삭제 성공: " + domainToDelete);
                         } catch (Exception e) {
                             appendResult(resultBuilder, false, "도메인 삭제 실패: " + domainToDelete + " - 에러: " + e.toString());
@@ -232,24 +232,25 @@ public class TestController {
             if (runAll || steps.contains(5)) {
                 appendHeader(resultBuilder, "5. 레코드 타입 변경 및 왕복(Round-trip) 테스트");
 
-                if (!registeredLabels.isEmpty()) {
-                    Map<String, String> recordTypeContents = new LinkedHashMap<>();
-                    recordTypeContents.put("A", "192.168.1.1");
-                    recordTypeContents.put("CNAME", "testnull.nulldns.top");
-                    recordTypeContents.put("TXT", "\"test-txt\"");
-                    recordTypeContents.put("AAAA", "::1");
+                if (!registeredDomains.isEmpty()) {
+                    Map<RecordType, String> recordTypeContents = new LinkedHashMap<>();
+                    recordTypeContents.put(RecordType.A, "192.168.1.1");
+                    recordTypeContents.put(RecordType.CNAME, "testnull.nulldns.top");
+                    recordTypeContents.put(RecordType.TXT, "\"test-txt\"");
+                    recordTypeContents.put(RecordType.AAAA, "::1");
 
-                    String baseZone = TEST_ZONE;
+                    DomainZone baseZone = TEST_ZONE;
 
-                    for (Map.Entry<String, String> initialRecord : recordTypeContents.entrySet()) {
-                        String initialType = initialRecord.getKey();
+                    for (Map.Entry<RecordType, String> initialRecord : recordTypeContents.entrySet()) {
+                        RecordType initialType = initialRecord.getKey();
                         String initialContent = initialRecord.getValue();
 
-                        String sub = "chg-" + initialType.toLowerCase() + "-" + generateRandomString(3);
+                        String sub = "chg-" + initialType.value().toLowerCase(Locale.ROOT) + "-" + generateRandomString(3);
+                        FullDomain targetDomain = FullDomain.of(DomainLabel.of(sub), baseZone);
 
                         // 초기 레코드 생성
                         try {
-                            pdnsService.addRecord(sub, baseZone, initialType, initialContent, testUserId);
+                            pdnsService.addRecord(targetDomain, initialType, initialContent, testUserId);
                             appendResult(resultBuilder, true, String.format("[%s] 초기 레코드 생성 성공", initialType));
                         } catch (Exception e) {
                             appendResult(resultBuilder, false, String.format("[%s] 초기 레코드 생성 실패 - 에러: %s", initialType, e.toString()));
@@ -257,16 +258,16 @@ public class TestController {
                         }
 
                         // 타겟 타입으로 왕복 테스트
-                        for (Map.Entry<String, String> targetRecord : recordTypeContents.entrySet()) {
-                            String targetType = targetRecord.getKey();
-                            if (initialType.equals(targetType)) continue;
+                        for (Map.Entry<RecordType, String> targetRecord : recordTypeContents.entrySet()) {
+                            RecordType targetType = targetRecord.getKey();
+                            if (initialType == targetType) continue;
 
                             try {
                                 // 변경
-                                pdnsService.addRecord(sub, baseZone, targetType, targetRecord.getValue(), testUserId);
+                                pdnsService.addRecord(targetDomain, targetType, targetRecord.getValue(), testUserId);
                                 appendResult(resultBuilder, true, String.format("타입 변경 성공: %s → %s", initialType, targetType));
                                 // 복구
-                                pdnsService.addRecord(sub, baseZone, initialType, initialContent, testUserId);
+                                pdnsService.addRecord(targetDomain, initialType, initialContent, testUserId);
                                 appendResult(resultBuilder, true, String.format("타입 복구 성공: %s → %s", targetType, initialType));
                             } catch (Exception e) {
                                 appendResult(resultBuilder, false, String.format("왕복 테스트 실패 (%s <-> %s) - 에러: %s", initialType, targetType, e.toString()));
@@ -274,7 +275,7 @@ public class TestController {
                         }
                         
                         // 정리
-                        pdnsService.deleteSubRecord(testUser, sub, baseZone);
+                        pdnsService.deleteSubRecord(testUser, targetDomain);
                     }
                 } else {
                     appendResult(resultBuilder, false, "타입 변경 테스트 건너뜀 (기본 도메인 없음 - 2번 스텝을 함께 실행해주세요)");
@@ -288,28 +289,26 @@ public class TestController {
                 // 6-1. 만료 도메인 삭제 테스트
                 appendResult(resultBuilder, true, "[6-1] 만료 도메인 자동 삭제 테스트 시작");
                 String expiredSub = "expired-" + generateRandomString(5);
-                String expiredFull = expiredSub + "." + TEST_ZONE;
-                UserDomain expiredDomain = UserDomain.builder()
-                        .user(testUser)
-                        .label(expiredSub)
-                        .zone(TEST_ZONE)
-                        .expiryDate(java.time.LocalDate.now().minusDays(1)) // 어제로 만료 설정
-                        .status(top.nulldns.subdns.config.finalconfig.Status.ACTIVE)
-                        .build();
-                expiredDomain = userDomainRepository.save(expiredDomain);
-                domainRecordRepository.save(DomainRecord.builder()
-                        .userDomain(expiredDomain)
-                        .recordType("A")
-                        .content("8.8.8.8")
-                        .ttl(3600)
-                        .status(top.nulldns.subdns.config.finalconfig.Status.ACTIVE)
-                        .build());
-                appendResult(resultBuilder, true, "만료된 테스트 도메인 생성 완료: " + expiredFull);
+                FullDomain expiredFullDomain = FullDomain.of(DomainLabel.of(expiredSub), TEST_ZONE);
+                UserDomain expiredDomain = userDomainService.createUserDomain(
+                        testUser,
+                        expiredFullDomain,
+                        java.time.LocalDate.now().minusDays(1), // 어제로 만료 설정
+                        top.nulldns.subdns.config.finalconfig.Status.ACTIVE
+                );
+                domainRecordService.createRecord(
+                        expiredDomain,
+                        RecordType.A,
+                        "8.8.8.8",
+                        3600,
+                        top.nulldns.subdns.config.finalconfig.Status.ACTIVE
+                );
+                appendResult(resultBuilder, true, "만료된 테스트 도메인 생성 완료: " + expiredFullDomain);
                 
                 subDNSScheduler.deleteExpiryDomain();
                 Thread.sleep(200);
                 
-                boolean isStillExist = userDomainRepository.existsByLabelAndZone(expiredSub, TEST_ZONE);
+                boolean isStillExist = !userDomainService.canAddSubDomain(expiredFullDomain);
                 if (!isStillExist) {
                     appendResult(resultBuilder, true, "만료 도메인 삭제 확인 성공");
                 } else {
@@ -325,32 +324,21 @@ public class TestController {
                     top.nulldns.subdns.config.finalconfig.Status.DELETE_PENDING
                 };
 
-                List<String> pendingSubs = new ArrayList<>();
-                List<String> pendingFullDomains = new ArrayList<>();
+                List<FullDomain> pendingDomains = new ArrayList<>();
                 for (top.nulldns.subdns.config.finalconfig.Status status : pendingStatuses) {
                     String sub = "pending-" + status.name().toLowerCase().split("_")[0] + "-" + generateRandomString(3);
-                    String full = sub + "." + TEST_ZONE;
-                    UserDomain domain = UserDomain.builder()
-                            .user(testUser)
-                            .label(sub)
-                            .zone(TEST_ZONE)
-                            .expiryDate(java.time.LocalDate.now().plusMonths(6))
-                            .status(status == top.nulldns.subdns.config.finalconfig.Status.ADD_PENDING ? status : top.nulldns.subdns.config.finalconfig.Status.ACTIVE)
-                            .build();
-                    domain = userDomainRepository.save(domain);
+                    FullDomain pendingDomain = FullDomain.of(DomainLabel.of(sub), TEST_ZONE);
+                    UserDomain domain = userDomainService.createUserDomain(
+                            testUser,
+                            pendingDomain,
+                            java.time.LocalDate.now().plusMonths(6),
+                            status == top.nulldns.subdns.config.finalconfig.Status.ADD_PENDING ? status : top.nulldns.subdns.config.finalconfig.Status.ACTIVE
+                    );
 
-                    DomainRecord record = DomainRecord.builder()
-                            .userDomain(domain)
-                            .recordType("A")
-                            .content("7.7.7.7")
-                            .ttl(3600)
-                            .status(status)
-                            .build();
-                    domainRecordRepository.save(record);
+                    domainRecordService.createRecord(domain, RecordType.A, "7.7.7.7", 3600, status);
 
-                    pendingSubs.add(sub);
-                    pendingFullDomains.add(full);
-                    appendResult(resultBuilder, true, status.name() + " 테스트 데이터 생성 완료: " + full);
+                    pendingDomains.add(pendingDomain);
+                    appendResult(resultBuilder, true, status.name() + " 테스트 데이터 생성 완료: " + pendingDomain);
                 }
 
                 appendResult(resultBuilder, true, "스케줄러 순차 실행 시작 (총 5회 호출)");
@@ -362,15 +350,14 @@ public class TestController {
                 // 결과 검증
                 for (int i = 0; i < pendingStatuses.length; i++) {
                     top.nulldns.subdns.config.finalconfig.Status originalStatus = pendingStatuses[i];
-                    String sub = pendingSubs.get(i);
-                    String full = pendingFullDomains.get(i);
+                    FullDomain pendingDomain = pendingDomains.get(i);
                     
                     if (originalStatus == top.nulldns.subdns.config.finalconfig.Status.DELETE_PENDING) {
-                        List<DomainRecord> records = domainRecordRepository.findByUserDomain_LabelAndUserDomain_Zone(sub, TEST_ZONE);
+                        List<DomainRecord> records = domainRecordService.getRecordsByDomain(pendingDomain);
                         boolean exists = !records.isEmpty();
                         appendResult(resultBuilder, !exists, "DELETE_PENDING 처리 확인: " + (exists ? "실패 (삭제되지 않음)" : "성공 (삭제됨)"));
                     } else {
-                        DomainRecord check = domainRecordService.getRecord(testUser, sub, TEST_ZONE, "A").orElse(null);
+                        DomainRecord check = domainRecordService.getRecord(testUser, pendingDomain, RecordType.A).orElse(null);
                         boolean isSuccess = (check != null && check.getStatus() == top.nulldns.subdns.config.finalconfig.Status.ACTIVE);
                         appendResult(resultBuilder, isSuccess, originalStatus.name() + " -> ACTIVE 처리 확인: " + (isSuccess ? "성공" : "실패"));
                     }
@@ -378,8 +365,7 @@ public class TestController {
 
                 for (int i = 0; i < pendingStatuses.length; i++) {
                     try {
-                        String sub = pendingSubs.get(i);
-                        pdnsService.deleteSubRecord(testUser, sub, TEST_ZONE);
+                        pdnsService.deleteSubRecord(testUser, pendingDomains.get(i));
                     } catch (Exception ignored) {}
                 }
             }
@@ -388,18 +374,18 @@ public class TestController {
             if (runAll || steps.contains(7)) {
                 appendHeader(resultBuilder, "7. CNAME 단독 존재 보장 테스트");
                 String coexistSub = "coexist-" + generateRandomString(4);
-                String coexistFull = coexistSub + "." + TEST_ZONE;
+                FullDomain coexistDomain = FullDomain.of(DomainLabel.of(coexistSub), TEST_ZONE);
                 
                 try {
                     // 1) A 레코드 추가
-                    pdnsService.addRecord(coexistSub, TEST_ZONE, "A", "1.1.1.1", testUserId);
+                    pdnsService.addRecord(coexistDomain, RecordType.A, "1.1.1.1", testUserId);
                     appendResult(resultBuilder, true, "A 레코드 최초 추가 성공");
                     
                     // 2) 동일 도메인에 CNAME 레코드 추가 -> 기존 A 레코드는 삭제 처리(DELETE_PENDING) 되어야 함
-                    pdnsService.addRecord(coexistSub, TEST_ZONE, "CNAME", "test.nulldns.top", testUserId);
+                    pdnsService.addRecord(coexistDomain, RecordType.CNAME, "test.nulldns.top", testUserId);
                     
-                    DomainRecord deletedA = domainRecordService.getRecord(testUser, coexistSub, TEST_ZONE, "A").orElse(null);
-                    DomainRecord activeCname = domainRecordService.getRecord(testUser, coexistSub, TEST_ZONE, "CNAME").orElse(null);
+                    DomainRecord deletedA = domainRecordService.getRecord(testUser, coexistDomain, RecordType.A).orElse(null);
+                    DomainRecord activeCname = domainRecordService.getRecord(testUser, coexistDomain, RecordType.CNAME).orElse(null);
                     
                     boolean cnameSuccess = (activeCname != null && activeCname.getStatus() == top.nulldns.subdns.config.finalconfig.Status.ACTIVE);
                     boolean aDeleted = (deletedA == null || deletedA.getStatus() == top.nulldns.subdns.config.finalconfig.Status.DELETE_PENDING);
@@ -411,7 +397,7 @@ public class TestController {
                     }
                     
                     // 정리
-                    pdnsService.deleteSubRecord(testUser, coexistSub, TEST_ZONE);
+                    pdnsService.deleteSubRecord(testUser, coexistDomain);
                 } catch (Exception e) {
                     appendResult(resultBuilder, false, "CNAME 단독 존재 테스트 중 에러 발생: " + e.toString());
                 }
@@ -421,20 +407,20 @@ public class TestController {
             if (runAll || steps.contains(8)) {
                 appendHeader(resultBuilder, "8. CNAME 등록 실패 시 기존 레코드 원복(복원) 테스트");
                 String rollbackSub = "rollback-" + generateRandomString(4);
-                String rollbackFull = rollbackSub + "." + TEST_ZONE;
+                FullDomain rollbackDomain = FullDomain.of(DomainLabel.of(rollbackSub), TEST_ZONE);
                 Long adminUserId = (Long) session.getAttribute("userId");
                 User adminUser = userService.getUserById(adminUserId);
 
                 try {
                     // 1) 기준 A 레코드 최초 등록
-                    pdnsService.addRecord(rollbackSub, TEST_ZONE, "A", "1.2.3.4", adminUserId);
+                    pdnsService.addRecord(rollbackDomain, RecordType.A, "1.2.3.4", adminUserId);
                     appendResult(resultBuilder, true, "기준 A 레코드 최초 추가 성공 (1.2.3.4)");
 
                     // 2) 고의로 실패하는 CNAME 등록 시도 (PowerDNS가 RFC 1035 라벨 길이 63자 초과로 100% 거부하는 타겟 주소)
                     boolean exceptionThrown = false;
                     try {
                         String invalidCnameTarget = "label-that-is-way-too-long-and-exceeds-the-dns-rfc-limit-of-sixty-three-characters.nulldns.top";
-                        pdnsService.addRecord(rollbackSub, TEST_ZONE, "CNAME", invalidCnameTarget, adminUserId);
+                        pdnsService.addRecord(rollbackDomain, RecordType.CNAME, invalidCnameTarget, adminUserId);
                     } catch (Exception e) {
                         exceptionThrown = true;
                         appendResult(resultBuilder, true, "예상대로 PowerDNS 반영 실패 예외 감지: " + e.getMessage());
@@ -445,8 +431,8 @@ public class TestController {
                     }
 
                     // 3) 핵심 검증: 기존 A 레코드가 DB에 ACTIVE 상태로 진짜 복원되었는가?
-                    DomainRecord restoredA = domainRecordService.getRecord(adminUser, rollbackSub, TEST_ZONE, "A").orElse(null);
-                    DomainRecord failedCname = domainRecordService.getRecord(adminUser, rollbackSub, TEST_ZONE, "CNAME").orElse(null);
+                    DomainRecord restoredA = domainRecordService.getRecord(adminUser, rollbackDomain, RecordType.A).orElse(null);
+                    DomainRecord failedCname = domainRecordService.getRecord(adminUser, rollbackDomain, RecordType.CNAME).orElse(null);
 
                     boolean aRestored = (restoredA != null && restoredA.getStatus() == top.nulldns.subdns.config.finalconfig.Status.ACTIVE && "1.2.3.4".equals(restoredA.getContent()));
                     boolean cnameRemoved = (failedCname == null);
@@ -459,7 +445,7 @@ public class TestController {
 
                     // 4) 테스트 도메인 정리
                     try {
-                        pdnsService.deleteSubRecord(adminUser, rollbackSub, TEST_ZONE);
+                        pdnsService.deleteSubRecord(adminUser, rollbackDomain);
                         appendResult(resultBuilder, true, "테스트 도메인 정리 완료");
                     } catch (Exception ignored) {}
                 } catch (Exception e) {
