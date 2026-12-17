@@ -28,7 +28,7 @@ public record AdminDomainDto(
             domain.getUser() != null ? domain.getUser().getId() : null,
             domain.getUser() != null ? domain.getUser().getProviderId() : null,
             domain.getFullDomain(),
-            record != null ? record.getRecordType() : null,
+            record != null && record.getRecordType() != null ? record.getRecordType().value() : null,
             record != null ? record.getContent() : null,
             domain.getExpiryDate(),
             record != null ? record.getStatus() : domain.getStatus()
@@ -52,10 +52,10 @@ public record AdminDomainDto(
             return from(domain, records.get(0));
         }
         String joinedTypes = records.stream()
-                .map(DomainRecord::getRecordType)
+                .map(r -> r.getRecordType().value())
                 .collect(Collectors.joining(", "));
         String joinedContent = records.stream()
-                .map(r -> "[" + r.getRecordType() + "] " + r.getContent())
+                .map(r -> "[" + r.getRecordType().value() + "] " + r.getContent())
                 .collect(Collectors.joining(" | "));
         return new AdminDomainDto(
             domain.getId(),

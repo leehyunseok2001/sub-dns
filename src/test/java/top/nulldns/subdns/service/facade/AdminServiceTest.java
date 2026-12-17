@@ -12,9 +12,13 @@ import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
+import top.nulldns.subdns.common.vo.DomainZone;
+import top.nulldns.subdns.common.vo.FullDomain;
+import top.nulldns.subdns.common.vo.RecordType;
 import top.nulldns.subdns.config.finalconfig.Status;
 import top.nulldns.subdns.config.finalconfig.UserStatus;
 import top.nulldns.subdns.dto.AdminDomainDto;
+import top.nulldns.subdns.dto.PDNSDto;
 import top.nulldns.subdns.entity.DomainRecord;
 import top.nulldns.subdns.entity.User;
 import top.nulldns.subdns.entity.UserDomain;
@@ -26,8 +30,11 @@ import top.nulldns.subdns.service.domain.UserService;
 import top.nulldns.subdns.service.infra.LockService;
 
 import java.time.LocalDate;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -81,7 +88,7 @@ class AdminServiceTest {
                 .build();
     }
 
-    private DomainRecord createRecord(Long id, UserDomain domain, String type, String content, Status status) {
+    private DomainRecord createRecord(Long id, UserDomain domain, RecordType type, String content, Status status) {
         return DomainRecord.builder()
                 .id(id)
                 .userDomain(domain)
@@ -101,9 +108,9 @@ class AdminServiceTest {
         UserDomain d2 = createDomain(20L, user, "beta", "nulldns.top", Status.ADD_PENDING);
         UserDomain d3 = createDomain(30L, user, "gamma", "nulldns.top", Status.ACTIVE);
 
-        DomainRecord r1a = createRecord(101L, d1, "A", "1.2.3.4", Status.ACTIVE);
-        DomainRecord r1b = createRecord(102L, d1, "TXT", "v=spf1 ~all", Status.ACTIVE);
-        DomainRecord r2a = createRecord(201L, d2, "CNAME", "target.example.com.", Status.ADD_PENDING);
+        DomainRecord r1a = createRecord(101L, d1, RecordType.A, "1.2.3.4", Status.ACTIVE);
+        DomainRecord r1b = createRecord(102L, d1, RecordType.TXT, "v=spf1 ~all", Status.ACTIVE);
+        DomainRecord r2a = createRecord(201L, d2, RecordType.CNAME, "target.example.com.", Status.ADD_PENDING);
 
         Pageable pageable = PageRequest.of(0, 10, Sort.by(Sort.Direction.ASC, "label"));
         when(userDomainRepository.findAll(pageable))
@@ -147,7 +154,7 @@ class AdminServiceTest {
         // given
         User user = createUser(1L, "gh-100");
         UserDomain d1 = createDomain(10L, user, "api", "sub.nulldns.top", Status.ACTIVE);
-        DomainRecord r1 = createRecord(101L, d1, "A", "10.0.0.1", Status.ACTIVE);
+        DomainRecord r1 = createRecord(101L, d1, RecordType.A, "10.0.0.1", Status.ACTIVE);
 
         Pageable pageable = PageRequest.of(0, 10, Sort.by(Sort.Direction.ASC, "label"));
         when(userDomainRepository.searchByFullDomain("api.sub.nulldns", pageable))
@@ -187,8 +194,8 @@ class AdminServiceTest {
         User user = createUser(1L, "gh-100");
         UserDomain d1 = createDomain(10L, user, "web", "nulldns.top", Status.ACTIVE);
         UserDomain d2 = createDomain(20L, user, "empty", "nulldns.top", Status.ACTIVE);
-        DomainRecord r1 = createRecord(101L, d1, "A", "1.1.1.1", Status.ACTIVE);
-        DomainRecord r2 = createRecord(102L, d1, "AAAA", "::1", Status.ACTIVE);
+        DomainRecord r1 = createRecord(101L, d1, RecordType.A, "1.1.1.1", Status.ACTIVE);
+        DomainRecord r2 = createRecord(102L, d1, RecordType.AAAA, "::1", Status.ACTIVE);
 
         when(userDomainRepository.searchByFullDomain("nulldns.top")).thenReturn(List.of(d1, d2));
         when(userDomainRepository.findByUserId(1L)).thenReturn(List.of(d1, d2));
@@ -224,7 +231,7 @@ class AdminServiceTest {
         InOrder order = inOrder(lockService, userDomainService);
         order.verify(lockService).lock("pdns:user:2");
         order.verify(lockService).lock("pdns:api.nulldns.top");
-        order.verify(userDomainService).transferOwnership("Api", "NullDNS.Top", newOwner);
+        order.verify(userDomainService).transferOwnership(FullDomain.of("api", "nulldns.top"), newOwner);
         order.verify(lockService).unlock("pdns:api.nulldns.top", "domain-lock-val");
         order.verify(lockService).unlock("pdns:user:2", "user-lock-val");
     }
@@ -262,7 +269,7 @@ class AdminServiceTest {
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("활성 상태의 사용자");
 
-        verify(userDomainService, never()).transferOwnership(anyString(), anyString(), any());
+        verify(userDomainService, never()).transferOwnership(any(FullDomain.class), any());
         verify(lockService).unlock("pdns:api.nulldns.top", "domain-lock");
         verify(lockService).unlock("pdns:user:2", "user-lock");
     }
@@ -290,7 +297,7 @@ class AdminServiceTest {
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("최대 도메인 한도");
 
-        verify(userDomainService, never()).transferOwnership(anyString(), anyString(), any());
+        verify(userDomainService, never()).transferOwnership(any(FullDomain.class), any());
         verify(lockService).unlock("pdns:api.nulldns.top", "domain-lock");
         verify(lockService).unlock("pdns:user:2", "user-lock");
     }
@@ -310,7 +317,7 @@ class AdminServiceTest {
                 .hasMessageContaining("삭제 대기 중인 도메인");
 
         verify(userService, never()).getUserById(2L);
-        verify(userDomainService, never()).transferOwnership(anyString(), anyString(), any());
+        verify(userDomainService, never()).transferOwnership(any(FullDomain.class), any());
         verify(lockService).unlock("pdns:api.nulldns.top", "domain-lock");
         verify(lockService).unlock("pdns:user:2", "user-lock");
     }
@@ -335,7 +342,7 @@ class AdminServiceTest {
         adminService.transferDomainOwnership(10L, 1L);
 
         verify(userDomainService, never()).getOwnedDomainCount(1L);
-        verify(userDomainService).transferOwnership("api", "nulldns.top", owner);
+        verify(userDomainService).transferOwnership(FullDomain.of("api", "nulldns.top"), owner);
         verify(lockService).unlock("pdns:api.nulldns.top", "domain-lock");
         verify(lockService).unlock("pdns:user:1", "user-lock");
     }
@@ -348,18 +355,19 @@ class AdminServiceTest {
         UserDomain d2 = createDomain(20L, owner, "Web", "NullDNS.Top", Status.ACTIVE);
         List<UserDomain> domains = List.of(d1, d2);
 
-        when(userDomainService.getDomainsByZone("nulldns.top")).thenReturn(domains);
+        DomainZone zone = DomainZone.of("  NullDNS.Top.. ");
+        when(userDomainService.getDomainsByZone(zone)).thenReturn(domains);
         when(lockService.lock("pdns:api.nulldns.top")).thenReturn("lock-1");
         when(lockService.lock("pdns:web.nulldns.top")).thenReturn("lock-2");
 
-        boolean result = adminService.deleteEndsWithZone("  NullDNS.Top.. ");
+        boolean result = adminService.deleteEndsWithZone(zone);
 
         assertThat(result).isTrue();
         InOrder order = inOrder(lockService, userDomainService, pdnsService);
         order.verify(lockService).lock("pdns:api.nulldns.top");
         order.verify(lockService).lock("pdns:web.nulldns.top");
         order.verify(userDomainService).setDeletePending(domains);
-        order.verify(pdnsService).deleteZone("nulldns.top");
+        order.verify(pdnsService).deleteZone(DomainZone.of("nulldns.top"));
         order.verify(userDomainService).deleteUserDomains(domains);
         order.verify(lockService).unlock("pdns:api.nulldns.top", "lock-1");
         order.verify(lockService).unlock("pdns:web.nulldns.top", "lock-2");
@@ -368,12 +376,13 @@ class AdminServiceTest {
     @Test
     @DisplayName("deleteEndsWithZone: 소속 도메인이 없으면 DB 변경 없이 deleteZone만 호출")
     void deleteEndsWithZone_EmptyDomains_SkipsDbTransactions() {
-        when(userDomainService.getDomainsByZone("nulldns.top")).thenReturn(List.of());
+        DomainZone zone = DomainZone.of("nulldns.top.");
+        when(userDomainService.getDomainsByZone(zone)).thenReturn(List.of());
 
-        boolean result = adminService.deleteEndsWithZone("nulldns.top.");
+        boolean result = adminService.deleteEndsWithZone(zone);
 
         assertThat(result).isTrue();
-        verify(pdnsService).deleteZone("nulldns.top");
+        verify(pdnsService).deleteZone(DomainZone.of("nulldns.top"));
         verify(userDomainService, never()).setDeletePending(anyList());
         verify(userDomainService, never()).deleteUserDomains(anyList());
         verify(lockService, never()).lock(anyString());
@@ -404,5 +413,62 @@ class AdminServiceTest {
 
         verify(lockService, never()).lock(anyString());
         verify(pdnsService, never()).deleteUserDomains(anyList());
+    }
+
+    @Test
+    @DisplayName("getZones: cachedZones(DomainZone)을 순서를 유지하며 PDNSDto.ZoneName Set으로 변환한다")
+    void getZones_ConvertsCachedDomainZonesToZoneNameDtosPreservingOrder() {
+        Set<DomainZone> cached = new LinkedHashSet<>();
+        cached.add(DomainZone.of("nulldns.top"));
+        cached.add(DomainZone.of("sub.nulldns.top"));
+        when(pdnsService.getCachedZones()).thenReturn(cached);
+
+        Set<PDNSDto.ZoneName> result = adminService.getZones();
+
+        assertThat(result).containsExactly(
+                PDNSDto.ZoneName.builder().name("nulldns.top").build(),
+                PDNSDto.ZoneName.builder().name("sub.nulldns.top").build()
+        );
+    }
+
+    @Test
+    @DisplayName("getStatistics: cachedZones 크기를 통계 zones 항목에 반영한다")
+    void getStatistics_IncludesCachedZonesCount() {
+        when(userService.getTotalCount()).thenReturn(10L);
+        when(userService.getBannedCount()).thenReturn(1L);
+        when(userDomainService.getTotalDomainCount()).thenReturn(20L);
+        when(pdnsService.getCachedZones()).thenReturn(Set.of(
+                DomainZone.of("nulldns.top"),
+                DomainZone.of("example.top")
+        ));
+        when(domainRecordService.getRecordTypeStats()).thenReturn(List.<Object[]>of(new Object[]{RecordType.A, 15L}));
+
+        Map<String, Object> stats = adminService.getStatistics();
+
+        assertThat(stats.get("zones")).isEqualTo(2);
+        assertThat(stats.get("totalUsers")).isEqualTo(10L);
+        assertThat(stats.get("totalDomains")).isEqualTo(20L);
+        assertThat(stats.get("recordTypeStats")).isEqualTo(Map.of("A", 15L));
+    }
+
+    @Test
+    @DisplayName("addZone: DomainZone을 PDNSService.createZone으로 위임한다")
+    void addZone_DelegatesToPdnsCreateZone() {
+        DomainZone zone = DomainZone.of("NullDNS.Top.");
+
+        adminService.addZone(zone);
+
+        verify(pdnsService).createZone(DomainZone.of("nulldns.top"));
+    }
+
+    @Test
+    @DisplayName("deleteEndsWithZone: null 존 전달 시 부작용 없이 false를 반환한다")
+    void deleteEndsWithZone_NullZone_ReturnsFalseWithoutSideEffects() {
+        boolean result = adminService.deleteEndsWithZone(null);
+
+        assertThat(result).isFalse();
+        verify(userDomainService, never()).getDomainsByZone(any());
+        verify(pdnsService, never()).deleteZone(any());
+        verify(lockService, never()).lock(anyString());
     }
 }

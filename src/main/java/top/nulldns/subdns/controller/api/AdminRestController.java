@@ -5,12 +5,14 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import top.nulldns.subdns.common.vo.DomainZone;
 import top.nulldns.subdns.service.facade.AdminService;
 
 import java.util.List;
@@ -31,6 +33,14 @@ import org.springframework.data.web.PageableDefault;
 @RequiredArgsConstructor
 public class AdminRestController {
     private final AdminService adminService;
+
+    @ExceptionHandler(IllegalArgumentException.class)
+    public ResponseEntity<Map<String, String>> handleIllegalArgument(IllegalArgumentException e) {
+        String message = (e.getMessage() != null && !e.getMessage().isBlank())
+                ? e.getMessage()
+                : "유효하지 않은 요청입니다.";
+        return ResponseEntity.badRequest().body(Map.of("message", message));
+    }
 
     @GetMapping("/stats")
     public ResponseEntity<Map<String, Object>> getStats() {
@@ -94,7 +104,7 @@ public class AdminRestController {
 
     @PostMapping("/zones")
     public ResponseEntity<Void> addZone(@RequestParam String zone) {
-        adminService.addZone(zone);
+        adminService.addZone(DomainZone.of(zone));
         return ResponseEntity.ok().build();
     }
 
@@ -105,12 +115,14 @@ public class AdminRestController {
 
         if (!"DELETE".equals(code)) return ResponseEntity.badRequest().build();
 
+        DomainZone domainZone = DomainZone.of(zone);
+
         try {
-            if (adminService.deleteEndsWithZone(zone)) {
+            if (adminService.deleteEndsWithZone(domainZone)) {
                 return ResponseEntity.ok().build();
             }
         } catch (Exception e) {
-            log.error("{} ZONE 삭제 도중 에러 발생: {}", zone, e.toString());
+            log.error("{} ZONE 삭제 도중 에러 발생: {}", domainZone, e.toString());
         }
 
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
