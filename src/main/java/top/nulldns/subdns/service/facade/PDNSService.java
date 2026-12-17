@@ -13,6 +13,10 @@ import org.springframework.http.MediaType;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
+import top.nulldns.subdns.common.vo.DomainLabel;
+import top.nulldns.subdns.common.vo.DomainZone;
+import top.nulldns.subdns.common.vo.FullDomain;
+import top.nulldns.subdns.common.vo.RecordType;
 import top.nulldns.subdns.config.PdnsProperties;
 import top.nulldns.subdns.config.finalconfig.Action;
 import top.nulldns.subdns.config.finalconfig.Event;
@@ -56,7 +60,7 @@ public class PDNSService {
     private RestClient restClient;
 
     @Getter
-    private volatile Set<PDNSDto.ZoneName> cachedZoneNames = Set.of();
+    private volatile Set<DomainZone> cachedZones = Set.of();
 
     /**
      * 초기화 메서드
@@ -72,8 +76,7 @@ public class PDNSService {
             this.refreshZones(false);
         } catch (Exception e) {
             log.error("초기 Zone Name 목록 갱신 중 에러 발생: {}", e.toString());
-            this.cachedZoneNames = new HashSet<>();
-            cachedZoneNames.add(PDNSDto.ZoneName.builder().name("nulldns.top").build());
+            this.cachedZones = Set.of(DomainZone.of("nulldns.top"));
         }
     }
 
@@ -93,7 +96,7 @@ public class PDNSService {
         int maxRetries = 3;
         for (int i = 0; i < maxRetries; i++) {
             try {
-                this.cachedZoneNames = this.getRefreshZoneNamesSet();
+                this.cachedZones = this.getRefreshZonesSet();
                 return;
             } catch (Exception e) {
                 if (i == maxRetries - 1) {
@@ -108,16 +111,14 @@ public class PDNSService {
 
     /**
      * 레코드 추가
-     * @param subDomain example, www 등 (label)
-     * @param zone      nulldns.top, example.com 등
-     * @param type      A, CNAME, TXT 등
-     * @param content   레코드 값
-     * @param userId    userId
+     * @param fullDomain 도메인 VO
+     * @param type       레코드 타입 (A, AAAA, CNAME, TXT)
+     * @param content    레코드 값
+     * @param userId     userId
      */
-    public void addRecord(String subDomain, String zone, String type, String content, Long userId) {
-        if (subDomain == null || subDomain.isBlank()
-                || zone == null || zone.isBlank()
-                || type == null || type.isBlank()
+    public void addRecord(FullDomain fullDomain, RecordType type, String content, Long userId) {
+        if (fullDomain == null
+                || type == null
                 || content == null || content.isBlank()) {
             throw new IllegalArgumentException("옳바르지 않은 파라미터");
         }
@@ -125,16 +126,11 @@ public class PDNSService {
             throw new IllegalArgumentException("사용자 ID가 비어있습니다.");
         }
 
-        zone = zone.toLowerCase().trim();
-        subDomain = subDomain.toLowerCase().trim();
-        type = type.toUpperCase().trim();
-        String formattedContent = this.modifyContentByType(type, content.trim());
+        String formattedContent = PDNSRecordValidator.formatContentByType(type, content.trim());
         if (formattedContent == null || formattedContent.isBlank()) {
             throw new IllegalArgumentException("옳바르지 않은 파라미터");
         }
         content = formattedContent.trim();
-
-        String fullDomain = this.buildFullDomain(subDomain, zone);
 
         // 1. 사용자 단위 락 획득 (사용자당 동시 요청 제어 - 최대 개수 초과 방지)
         String userLockKey = LOCK_KEY_PREFIX + "user:" + userId;
@@ -147,22 +143,22 @@ public class PDNSService {
             }
 
             // 2. 도메인 단위 락 획득 (동일 도메인에 대한 동시 요청 제어 - 하이재킹 및 데이터 불일치 방지)
-            String domainLockKey = LOCK_KEY_PREFIX + fullDomain;
+            String domainLockKey = LockService.domainLockKey(fullDomain);
             String domainLockValue = lockService.lock(domainLockKey);
 
             try {
-                Optional<UserDomain> existingDomainOpt = userDomainService.getUserDomain(subDomain, zone);
-                Set<String> existingRecordTypes = this.getAllRecordTypes(subDomain, zone);
+                Optional<UserDomain> existingDomainOpt = userDomainService.getUserDomain(fullDomain);
+                Set<RecordType> existingRecordTypes = domainRecordService.getRecordTypes(fullDomain);
 
                 boolean isAdmin         = checkAdminService.isAdmin(userId),
                         isNewDomain     = existingDomainOpt.isEmpty(),
                         isContentUpdate = existingRecordTypes.contains(type),
                         coexistCNAMEAndOtherType    // 기존 레코드 존재 시 isTypeCNAME XOR alreadyCNAME
                                         = !existingRecordTypes.isEmpty()
-                                        && (type.equals("CNAME") ^ existingRecordTypes.contains("CNAME"));
+                                        && (type.isCname() ^ existingRecordTypes.contains(RecordType.CNAME));
 
                 // 도메인 소유주 체크
-                if (!isNewDomain && !userDomainService.isOwnerOfDomain(user, subDomain, zone)) {
+                if (!isNewDomain && !userDomainService.isOwnerOfDomain(user, fullDomain)) {
                     throw new SecurityException("보유 도메인이 아님에도 수정하려는 절차가 진행중임");
                 }
                 // 삭제 대기 중인 도메인 수정 차단
@@ -178,14 +174,17 @@ public class PDNSService {
                         boolean hasSameTypeDeletePending = false;
                         boolean hasCnameDeletePending = false;
                         for (DomainRecord record : deletePendingRecords) {
-                            if (type.equalsIgnoreCase(record.getRecordType())) {
-                                hasSameTypeDeletePending = true;
-                            }
-                            if ("CNAME".equalsIgnoreCase(record.getRecordType())) {
-                                hasCnameDeletePending = true;
+                            RecordType pendingType = record.getRecordType();
+                            if (pendingType != null) {
+                                if (type == pendingType) {
+                                    hasSameTypeDeletePending = true;
+                                }
+                                if (pendingType.isCname()) {
+                                    hasCnameDeletePending = true;
+                                }
                             }
                         }
-                        if (hasSameTypeDeletePending || hasCnameDeletePending || type.equals("CNAME")) {
+                        if (hasSameTypeDeletePending || hasCnameDeletePending || type.isCname()) {
                             throw new IllegalStateException("삭제 대기 중인 레코드가 처리 완료된 후 다시 시도해주세요.");
                         }
                     }
@@ -195,15 +194,15 @@ public class PDNSService {
                     throw new IllegalStateException("최대 레코드 수 초과");
                 }
                 // 파라미터 체크
-                if (!isValidArguments(zone, subDomain, type, content, isAdmin)) {
+                if (!PDNSRecordValidator.validate(type, content, isAdmin)) {
                     throw new IllegalArgumentException("옳바르지 않은 파라미터");
                 }
                 // 도메인(라벨) 체크
-                if (isNewDomain && !isValidLabel(subDomain, isAdmin)) {
+                if (!isAdmin && isNewDomain && !PDNSRecordValidator.isValidLabel(fullDomain.label())) {
                     throw new IllegalArgumentException("옳바르지 않은 서브 도메인");
                 }
                 // 존 검증
-                if (!this.isAllowZone(zone)) {
+                if (!this.isAllowZone(fullDomain.zone())) {
                     throw new IllegalArgumentException("옳바르지 않은 존");
                 }
 
@@ -214,7 +213,7 @@ public class PDNSService {
                     if (isAdmin) {
                         expiryDate = LocalDate.now().plusYears(999);
                     } else {
-                        LocalDate maximumDomainDate = expirationDomainDateService.getDomainExpiryDate(zone),
+                        LocalDate maximumDomainDate = expirationDomainDateService.getDomainExpiryDate(fullDomain.zone()),
                                   plus6Month = LocalDate.now().plusMonths(6);
 
                         expiryDate = plus6Month.isBefore(maximumDomainDate) ? plus6Month : maximumDomainDate;
@@ -224,7 +223,7 @@ public class PDNSService {
                 // CNAME 레코드는 단독으로만 존재 가능 -> 기존 활성 레코드만 백업 후 지우기
                 List<DomainRecord> backupRecords = null;
                 if (coexistCNAMEAndOtherType) {
-                    List<DomainRecord> existingRecords = domainRecordService.getActiveRecordsByDomain(subDomain, zone);
+                    List<DomainRecord> existingRecords = domainRecordService.getActiveRecordsByDomain(fullDomain);
                     if (!existingRecords.isEmpty()) {
                         Map<DomainRecord, Status> originalStatuses = new IdentityHashMap<>();
                         for (DomainRecord record : existingRecords) {
@@ -256,7 +255,7 @@ public class PDNSService {
                 // UserDomain 엔티티 확보 (신규 생성 또는 기존 조회)
                 UserDomain userDomain;
                 if (isNewDomain) {
-                    userDomain = userDomainService.createUserDomain(user, subDomain, zone, expiryDate, Status.ADD_PENDING);
+                    userDomain = userDomainService.createUserDomain(user, fullDomain, expiryDate, Status.ADD_PENDING);
                 } else {
                     userDomain = existingDomainOpt.get();
                 }
@@ -327,8 +326,13 @@ public class PDNSService {
         }
     }
 
-    public void deleteSubRecord(User user, String subDomain, String zone) {
-        String fullDomain = this.buildFullDomain(subDomain, zone);
+    public void deleteSubRecord(User user, FullDomain fullDomain) {
+        if (user == null || user.getId() == null) {
+            throw new IllegalArgumentException("사용자 정보가 비어있습니다.");
+        }
+        if (fullDomain == null) {
+            throw new IllegalArgumentException("도메인 정보가 비어있습니다.");
+        }
 
         String userLockKey = LOCK_KEY_PREFIX + "user:" + user.getId();
         String userLockValue = lockService.lock(userLockKey);
@@ -339,11 +343,11 @@ public class PDNSService {
                 throw new SecurityException("활성 상태의 사용자만 도메인을 삭제할 수 있습니다.");
             }
 
-            String key = LOCK_KEY_PREFIX + fullDomain;
+            String key = LockService.domainLockKey(fullDomain);
             String value = lockService.lock(key);
 
             try {
-                UserDomain userDomain = userDomainService.getUserDomain(currentUser, subDomain, zone)
+                UserDomain userDomain = userDomainService.getUserDomain(currentUser, fullDomain)
                         .orElseThrow(() -> new NoSuchElementException("삭제하려는 도메인 보유 기록 없음"));
 
                 this.deleteUserDomains(List.of(userDomain));
@@ -378,8 +382,7 @@ public class PDNSService {
                     continue;
                 }
 
-                String fullDomain = userDomain.getFullDomain();
-                String key = LOCK_KEY_PREFIX + fullDomain;
+                String key = LockService.domainLockKey(userDomain.toFullDomain());
                 if (keyAndValues.containsKey(key)) {
                     // 이미 이번 배치에서 해당 도메인에 대한 락을 획득했으므로 그대로 통과
                     canProcessRecords.add(record);
@@ -516,11 +519,7 @@ public class PDNSService {
         Map<String, String> domainLocks = new LinkedHashMap<>();
         try {
             for (UserDomain userDomain : userDomains) {
-                String fullDomain = this.buildFullDomain(
-                        userDomain.getLabel().trim().toLowerCase(),
-                        userDomain.getZone().trim().toLowerCase()
-                );
-                String key = LOCK_KEY_PREFIX + fullDomain;
+                String key = LockService.domainLockKey(userDomain.toFullDomain());
                 if (!domainLocks.containsKey(key)) {
                     domainLocks.put(key, lockService.lock(key));
                 }
@@ -539,15 +538,16 @@ public class PDNSService {
 
     /**
      * 존 생성
-     * @param zoneName 존 이름
+     * @param zone 존 VO
      */
-    public void createZone(String zoneName) {
-        if (!zoneName.endsWith(".")) {
-            zoneName = zoneName + ".";
+    public void createZone(DomainZone zone) {
+        if (zone == null) {
+            throw new IllegalArgumentException("존(zone)은 필수입니다.");
         }
+        String fqdn = zone.toFqdn();
 
         Map<String, Object> body = Map.of(
-                "name", zoneName,
+                "name", fqdn,
                 "kind", "Master",
                 "nameservers", List.of()
         );
@@ -567,21 +567,24 @@ public class PDNSService {
                 })
                 .toBodilessEntity();
 
-        log.info("존 생성 완료: {}", zoneName);
+        log.info("존 생성 완료: {}", fqdn);
         this.refreshZones(true);
     }
 
     /**
      * 존 삭제
-     * @param zoneName 존 이름
+     * @param zone 존 VO
      */
-    public void deleteZone(String zoneName) {
+    public void deleteZone(DomainZone zone) {
+        if (zone == null) {
+            throw new IllegalArgumentException("존(zone)은 필수입니다.");
+        }
         restClient.delete()
-                .uri("zones/{zone}.", zoneName)
+                .uri("zones/{zone}.", zone.value())
                 .header("X-API-Key", pdnsProperties.getApiKey())
                 .retrieve()
                 .toBodilessEntity();
-        log.info("존 삭제 완료: {}", zoneName);
+        log.info("존 삭제 완료: {}", zone.value());
         this.refreshZones(true);
     }
 
@@ -601,16 +604,16 @@ public class PDNSService {
 
         boolean actionIsReplace = Action.REPLACE.equals(action);
 
-        Map<String, List<DomainRecord>> zoneRecordsMap = new HashMap<>();   // 반환 용도
-        Map<String, List<PDNSDto.Rrset>> zoneRrsetsMap = new HashMap<>();       // PDNS 요청 용도
+        Map<DomainZone, List<DomainRecord>> zoneRecordsMap = new LinkedHashMap<>();   // 반환 용도
+        Map<DomainZone, List<PDNSDto.Rrset>> zoneRrsetsMap = new LinkedHashMap<>();   // PDNS 요청 용도
 
         for (DomainRecord domainRecord : domainRecords) {
             UserDomain userDomain = domainRecord.getUserDomain();
-            String zone = userDomain.getZone();
-            String fullDomain = userDomain.getFullDomain();
+            FullDomain fullDomain = userDomain.toFullDomain();
+            DomainZone zone = fullDomain.zone();
 
             PDNSDto.Rrset.RrsetBuilder builder = PDNSDto.Rrset.builder()
-                    .name(buildFqdnForPowerDns(fullDomain))
+                    .name(fullDomain.toFqdn())
                     .type(domainRecord.getRecordType())
                     .changeType(action.name());
 
@@ -622,7 +625,7 @@ public class PDNSService {
             zoneRecordsMap.computeIfAbsent(zone, k -> new ArrayList<>()).add(domainRecord);
         }
 
-        for (String zone : zoneRrsetsMap.keySet()) {
+        for (DomainZone zone : zoneRrsetsMap.keySet()) {
             try {
                 patchModifyRecord(zoneRrsetsMap.get(zone), zone);
             } catch (Exception e) {
@@ -645,8 +648,8 @@ public class PDNSService {
      * @param rrsets
      * @param zone
      */
-    private void patchModifyRecord(List<PDNSDto.Rrset> rrsets, String zone) {
-        restClient.patch().uri("/zones/{zone}.", zone)
+    private void patchModifyRecord(List<PDNSDto.Rrset> rrsets, DomainZone zone) {
+        restClient.patch().uri("/zones/{zone}.", zone.value())
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(Map.of("rrsets", rrsets))
                 .retrieve()
@@ -667,72 +670,7 @@ public class PDNSService {
                 .body(Void.class);
     }
 
-    /**
-     * 타입에 따른 content 수정
-     * @param type      A, CNAME, TXT 등
-     * @param content   레코드 값
-     * @return String   수정된 content 값
-     */
-    private String modifyContentByType(String type, String content) {
-        return PDNSRecordValidator.formatContentByType(type, content);
-    }
-
-    /**
-     * Record REPLACE 에 사용되는 파라미터 체크
-     * @param zone          nulldns.top, example.com 등
-     * @param subDomain     example, www 등
-     * @param type          A, CNAME, TXT 등
-     * @return boolean      파라미터 유효성 여부
-     */
-    private boolean isValidArguments(String zone, String subDomain, String type, String content, boolean isAdmin) {
-        if (zone == null || subDomain == null || type == null || content == null) {
-            return false;
-        }
-        if (zone.isEmpty() || subDomain.isEmpty() || type.isEmpty() || content.isEmpty()) {
-            return false;
-        }
-
-        return PDNSRecordValidator.validate(type, content, isAdmin);
-    }
-
-    /**
-     * 서브 도메인 라벨 유효성 체크
-     * @param subDomain     example, www 등
-     * @param isAdmin       관리자 여부
-     * @return boolean      라벨 유효성 여부
-     */
-    private boolean isValidLabel(String subDomain, boolean isAdmin) {
-        if (isAdmin) {
-            return PDNSRecordValidator.isValidLabelAdmin(subDomain);
-        } else {
-            return PDNSRecordValidator.isValidLabel(subDomain);
-        }
-    }
-
-    /**
-     * PowerDNS API는 FQDN 형태로 도메인 입력 필요 -> 풀 도메인에 . 붙여주는 메서드
-     * @param fullDomain example.nulldns.top, www.example.com 등
-     * @return String    FQDN 형태의 도메인 문자열
-     */
-    private String buildFqdnForPowerDns(String fullDomain) {
-        if (fullDomain.charAt(fullDomain.length() - 1) != '.') {
-            fullDomain = fullDomain + ".";
-        }
-
-        return fullDomain;
-    }
-
-    /**
-     * 풀 도메인 생성
-     * @param subDomain    example, www 등
-     * @param zone         nulldns.top, example.com 등
-     * @return String      풀 도메인 문자열
-     */
-    public String buildFullDomain(String subDomain, String zone) {
-        return subDomain + "." + zone;
-    }
-
-    private Set<PDNSDto.ZoneName> getRefreshZoneNamesSet() {
+    private Set<DomainZone> getRefreshZonesSet() {
         List<PDNSDto.ZoneName> zones = restClient.get()
                 .uri("zones")
                 .retrieve()
@@ -742,21 +680,15 @@ public class PDNSService {
             throw new RuntimeException("갱신하고자 받은 zones가 비어있습니다");
         }
 
-        // PowerDNS API에서 Zone 정보 가져오면 마지막 문자가 . 으로 끝남
-        // Set 원소를 제자리 수정하면 hashCode 버킷이 깨지므로 정규화된 새 인스턴스로 불변 Set 구성
-        Set<PDNSDto.ZoneName> normalizedZones = new LinkedHashSet<>();
+        Set<DomainZone> normalizedZones = new LinkedHashSet<>();
         for (PDNSDto.ZoneName zone : zones) {
             if (zone == null || zone.getName() == null) {
                 continue;
             }
-
-            String normalizedName = zone.getName().trim().toLowerCase(Locale.ROOT);
-            while (normalizedName.endsWith(".")) {
-                normalizedName = normalizedName.substring(0, normalizedName.length() - 1);
-            }
-
-            if (!normalizedName.isEmpty()) {
-                normalizedZones.add(PDNSDto.ZoneName.builder().name(normalizedName).build());
+            try {
+                normalizedZones.add(DomainZone.of(zone.getName()));
+            } catch (IllegalArgumentException e) {
+                log.warn("유효하지 않은 PowerDNS Zone 이름 무시: {}", zone.getName());
             }
         }
 
@@ -779,21 +711,11 @@ public class PDNSService {
     }
 
     /**
-     * 특정 서브도메인 및 존의 레코드 타입 전체 반환
-     * @param subDomain example, www 등
-     * @param zone      nulldns.top 등
-     * @return Set<String> 레코드 타입 집합
-     */
-    public Set<String> getAllRecordTypes(String subDomain, String zone) {
-        return domainRecordService.getRecordTypes(subDomain, zone);
-    }
-
-    /**
      * 보조 DNS 서버에 변경 사항 알림
      * @param zone 업데이트 된 도메인 존
      */
-    private void notifyZone(String zone) {
-        restClient.put().uri("/zones/{zone}./notify", zone)
+    private void notifyZone(DomainZone zone) {
+        restClient.put().uri("/zones/{zone}./notify", zone.value())
                 .retrieve()
                 .onStatus(HttpStatusCode::isError, (req, res) -> {
                     String errorBody = "";
@@ -805,18 +727,8 @@ public class PDNSService {
                 .toBodilessEntity();
     }
 
-    private boolean isAllowZone(String zone) {
-        if (zone == null || zone.isEmpty()) {
-            return false;
-        }
-
-        for (PDNSDto.ZoneName z : this.cachedZoneNames) {
-            if (z.getName().equalsIgnoreCase(zone)) {
-                return true;
-            }
-        }
-
-        return false;
+    public boolean isAllowZone(DomainZone zone) {
+        return zone != null && this.cachedZones.contains(zone);
     }
 
     /**

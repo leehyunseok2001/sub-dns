@@ -200,7 +200,7 @@ public class SubDNSScheduler {
 
     private void acquireDomainLocks(List<UserDomain> domains, List<UserDomain> processable, Map<String, String> locks) {
         for (UserDomain domain : domains) {
-            String lockKey = "pdns:" + domain.getLabel().trim().toLowerCase() + "." + domain.getZone().trim().toLowerCase();
+            String lockKey = LockService.domainLockKey(domain.toFullDomain());
             if (locks.containsKey(lockKey)) {
                 processable.add(domain);
                 continue;

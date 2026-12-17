@@ -22,6 +22,8 @@ import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.client.RestClient;
+import top.nulldns.subdns.common.vo.DomainZone;
+import top.nulldns.subdns.common.vo.RecordType;
 import top.nulldns.subdns.config.finalconfig.Status;
 import top.nulldns.subdns.config.finalconfig.UserStatus;
 import top.nulldns.subdns.dto.PDNSDto;
@@ -131,7 +133,7 @@ class SubDNSSchedulerTest {
                     .build());
             domainRecordRepository.save(DomainRecord.builder()
                     .userDomain(domain)
-                    .recordType("A")
+                    .recordType(RecordType.A)
                     .content("1.2.3.4")
                     .ttl(3600)
                     .status(Status.ADD_PENDING)
@@ -149,7 +151,7 @@ class SubDNSSchedulerTest {
             List<DomainRecord> byLabelZone = domainRecordRepository
                     .findByUserDomain_LabelAndUserDomain_Zone("lazycheck", "nulldns.top");
             Optional<DomainRecord> byUserAndRecord = domainRecordRepository
-                    .findByUserAndLabelAndZoneAndRecordType(detachedUser, "lazycheck", "nulldns.top", "A");
+                    .findByUserAndLabelAndZoneAndRecordType(detachedUser, "lazycheck", "nulldns.top", RecordType.A);
 
             // then: LazyInitializationException 없이 fullDomain/status 접근 성공
             assertThat(byStatus).isNotEmpty();
@@ -178,11 +180,11 @@ class SubDNSSchedulerTest {
         RestClient.Builder builder = RestClient.builder().baseUrl("http://mock-pdns:8081/api/v1/servers/localhost/");
         MockRestServiceServer mockServer = MockRestServiceServer.bindTo(builder).build();
         Object originalRestClient = ReflectionTestUtils.getField(pdnsService, "restClient");
-        Object originalZones = ReflectionTestUtils.getField(pdnsService, "cachedZoneNames");
+        Object originalZones = ReflectionTestUtils.getField(pdnsService, "cachedZones");
 
         ReflectionTestUtils.setField(pdnsService, "restClient", builder.build());
-        ReflectionTestUtils.setField(pdnsService, "cachedZoneNames",
-                Set.of(PDNSDto.ZoneName.builder().name("nulldns.top").build()));
+        ReflectionTestUtils.setField(pdnsService, "cachedZones",
+                Set.of(DomainZone.of("nulldns.top")));
 
         given(lockService.lock(anyString())).willReturn("lock-token");
 
@@ -203,7 +205,7 @@ class SubDNSSchedulerTest {
                         .build());
                 domainRecordRepository.save(DomainRecord.builder()
                         .userDomain(addDomain)
-                        .recordType("A")
+                        .recordType(RecordType.A)
                         .content("9.9.9.9")
                         .ttl(3600)
                         .status(Status.ADD_PENDING)
@@ -244,7 +246,7 @@ class SubDNSSchedulerTest {
             mockServer.verify();
         } finally {
             ReflectionTestUtils.setField(pdnsService, "restClient", originalRestClient);
-            ReflectionTestUtils.setField(pdnsService, "cachedZoneNames", originalZones);
+            ReflectionTestUtils.setField(pdnsService, "cachedZones", originalZones);
             transactionTemplate.executeWithoutResult(status -> {
                 domainRecordRepository.deleteAll();
                 userDomainRepository.deleteAll();
@@ -277,7 +279,7 @@ class SubDNSSchedulerTest {
                         .build());
                 domainRecordRepository.save(DomainRecord.builder()
                         .userDomain(domain)
-                        .recordType("A")
+                        .recordType(RecordType.A)
                         .content("1.1.1.1")
                         .ttl(3600)
                         .status(Status.ACTIVE)
@@ -527,7 +529,7 @@ class SubDNSSchedulerTest {
             given(mockUserDomainService.getUserDomainById(11L)).willReturn(withRecord);
             given(mockDomainRecordService.getRecordsByDomain(orphan)).willReturn(List.of());
             given(mockDomainRecordService.getRecordsByDomain(withRecord))
-                    .willReturn(List.of(DomainRecord.builder().id(100L).userDomain(withRecord).recordType("A").build()));
+                    .willReturn(List.of(DomainRecord.builder().id(100L).userDomain(withRecord).recordType(RecordType.A).build()));
 
             scheduler.pendingDomain();
 
