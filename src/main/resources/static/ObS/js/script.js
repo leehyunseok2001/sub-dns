@@ -309,7 +309,6 @@ async function submitRegistration() {
         break;
       case 400:
         alert('옳바르지 않은 내용을 입력하였습니다.');
-        location.href = '/';
         break;
       case 401:
         alert("로그인이 필요합니다.");
@@ -346,7 +345,7 @@ async function deleteDomain() {
   }
 
   try {
-    const response = await fetch(`/api/delete-record/${selectedDomain}/${selectedZone}`, {
+    const response = await fetch(`/api/delete-record/${encodeURIComponent(selectedDomain)}/${encodeURIComponent(selectedZone)}`, {
       method: 'DELETE',
     });
     const statusCode = response.status;
@@ -402,7 +401,7 @@ async function leave() {
 // 만료일 갱신
 async function renewDate(subDomain, zone) {
   try {
-    const response = await fetch(`/api/update-record/${subDomain}/${zone}`, {
+    const response = await fetch(`/api/update-record/${encodeURIComponent(subDomain)}/${encodeURIComponent(zone)}`, {
       method: 'PATCH',
     });
 
