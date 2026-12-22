@@ -237,24 +237,6 @@ class UserDomainServiceTest {
     }
 
     @Test
-    @DisplayName("getUserDomains: User 객체로 해당 유저의 모든 도메인 목록을 조회한다")
-    void getUserDomains_ByUser_ReturnsList() {
-        // given
-        User user = User.builder().id(1L).build();
-        List<UserDomain> list = List.of(
-                UserDomain.builder().id(1L).label("a").zone("nulldns.top").build()
-        );
-        given(userDomainRepository.findByUser(user)).willReturn(list);
-
-        // when
-        List<UserDomain> result = userDomainService.getUserDomains(user);
-
-        // then
-        assertThat(result).hasSize(1);
-        verify(userDomainRepository).findByUser(user);
-    }
-
-    @Test
     @DisplayName("getOwnedDomainCount: userId로 보유 도메인 수를 반환한다")
     void getOwnedDomainCount_ReturnsCount() {
         // given
@@ -266,38 +248,6 @@ class UserDomainServiceTest {
         // then
         assertThat(count).isEqualTo(3);
         verify(userDomainRepository).countByUserId(1L);
-    }
-
-    @Test
-    @DisplayName("getExpiryDate: 특정 유저의 도메인 만료일을 조회한다")
-    void getExpiryDate_ReturnsLocalDate() {
-        // given
-        User user = User.builder().id(1L).build();
-        LocalDate expiry = LocalDate.of(2026, 12, 31);
-        UserDomain domain = UserDomain.builder().expiryDate(expiry).build();
-        given(userDomainRepository.findByUserAndLabelAndZone(user, "test", "nulldns.top"))
-                .willReturn(Optional.of(domain));
-
-        // when
-        LocalDate result = userDomainService.getExpiryDate(user, FullDomain.of("test", "nulldns.top"));
-
-        // then
-        assertThat(result).isEqualTo(expiry);
-    }
-
-    @Test
-    @DisplayName("getExpiryDate: 존재하지 않는 도메인이면 null을 반환한다")
-    void getExpiryDate_NotFound_ReturnsNull() {
-        // given
-        User user = User.builder().id(1L).build();
-        given(userDomainRepository.findByUserAndLabelAndZone(user, "test", "nulldns.top"))
-                .willReturn(Optional.empty());
-
-        // when
-        LocalDate result = userDomainService.getExpiryDate(user, FullDomain.of("test", "nulldns.top"));
-
-        // then
-        assertThat(result).isNull();
     }
 
     @Test
@@ -374,49 +324,19 @@ class UserDomainServiceTest {
     }
 
     @Test
-    @DisplayName("searchDomains: label에 검색어가 포함된 도메인 목록을 조회한다")
-    void searchDomains_ReturnsList() {
-        // given
-        List<UserDomain> matched = List.of(UserDomain.builder().id(1L).label("subtest").build());
-        given(userDomainRepository.findByLabelContaining("test")).willReturn(matched);
-
-        // when
-        List<UserDomain> result = userDomainService.searchDomains("test");
-
-        // then
-        assertThat(result).hasSize(1);
-        verify(userDomainRepository).findByLabelContaining("test");
-    }
-
-    @Test
-    @DisplayName("searchDomainsPaged: 검색어가 포함된 도메인을 페이징 조회한다")
+    @DisplayName("searchDomainsPaged: 검색어가 포함된 도메인을 searchByFullDomain으로 페이징 조회한다")
     void searchDomainsPaged_ReturnsPage() {
         // given
         Pageable pageable = PageRequest.of(0, 10);
         Page<UserDomain> page = new PageImpl<>(List.of(UserDomain.builder().id(1L).build()), pageable, 1);
-        given(userDomainRepository.findByLabelContaining("test", pageable)).willReturn(page);
+        given(userDomainRepository.searchByFullDomain("test", pageable)).willReturn(page);
 
         // when
         Page<UserDomain> result = userDomainService.searchDomainsPaged("test", pageable);
 
         // then
         assertThat(result.getContent()).hasSize(1);
-        verify(userDomainRepository).findByLabelContaining("test", pageable);
-    }
-
-    @Test
-    @DisplayName("getAllDomains: 전체 도메인 목록을 조회한다")
-    void getAllDomains_ReturnsAll() {
-        // given
-        List<UserDomain> all = List.of(UserDomain.builder().id(1L).build());
-        given(userDomainRepository.findAll()).willReturn(all);
-
-        // when
-        List<UserDomain> result = userDomainService.getAllDomains();
-
-        // then
-        assertThat(result).hasSize(1);
-        verify(userDomainRepository).findAll();
+        verify(userDomainRepository).searchByFullDomain("test", pageable);
     }
 
     @Test
@@ -486,24 +406,6 @@ class UserDomainServiceTest {
         // then
         assertThat(domain.getStatus()).isEqualTo(Status.ACTIVE);
         verify(userDomainRepository).save(domain);
-    }
-
-    @Test
-    @DisplayName("setStatusActive(다건): 여러 도메인의 상태를 ACTIVE로 변경 후 saveAll 한다")
-    void setStatusActive_List_UpdatesStatusAndSavesAll() {
-        // given
-        List<UserDomain> domains = List.of(
-                UserDomain.builder().id(1L).status(Status.ADD_PENDING).build(),
-                UserDomain.builder().id(2L).status(Status.UPDATE_PENDING).build()
-        );
-
-        // when
-        userDomainService.setStatusActive(domains);
-
-        // then
-        assertThat(domains.get(0).getStatus()).isEqualTo(Status.ACTIVE);
-        assertThat(domains.get(1).getStatus()).isEqualTo(Status.ACTIVE);
-        verify(userDomainRepository).saveAll(domains);
     }
 
     @Test

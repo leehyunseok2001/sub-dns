@@ -73,18 +73,8 @@ public class UserDomainService {
         return userDomainRepository.findByUserId(userId);
     }
 
-    public List<UserDomain> getUserDomains(User user) {
-        return userDomainRepository.findByUser(user);
-    }
-
     public int getOwnedDomainCount(Long userId) {
         return userDomainRepository.countByUserId(userId);
-    }
-
-    public LocalDate getExpiryDate(User user, FullDomain fullDomain) {
-        return userDomainRepository.findByUserAndLabelAndZone(user, fullDomain.labelValue(), fullDomain.zoneValue())
-                .map(UserDomain::getExpiryDate)
-                .orElse(null);
     }
 
     public boolean isOwnerOfDomain(User user, FullDomain fullDomain) {
@@ -110,16 +100,8 @@ public class UserDomainService {
         );
     }
 
-    public List<UserDomain> searchDomains(String query) {
-        return userDomainRepository.findByLabelContaining(query);
-    }
-
     public Page<UserDomain> searchDomainsPaged(String query, Pageable pageable) {
-        return userDomainRepository.findByLabelContaining(query, pageable);
-    }
-
-    public List<UserDomain> getAllDomains() {
-        return userDomainRepository.findAll();
+        return userDomainRepository.searchByFullDomain(query, pageable);
     }
 
     public Page<UserDomain> getAllDomainsPaged(Pageable pageable) {
@@ -141,20 +123,13 @@ public class UserDomainService {
     }
 
     public void setStatusActive(UserDomain domain) {
-        domain.changeToActive();
+        domain.changeStatus(Status.ACTIVE);
         userDomainRepository.save(domain);
-    }
-
-    public void setStatusActive(List<UserDomain> domains) {
-        for (UserDomain domain : domains) {
-            domain.changeToActive();
-        }
-        userDomainRepository.saveAll(domains);
     }
 
     public void setDeletePending(List<UserDomain> domains) {
         for (UserDomain domain : domains) {
-            domain.changeToDeletePending();
+            domain.changeStatus(Status.DELETE_PENDING);
         }
         userDomainRepository.saveAll(domains);
     }

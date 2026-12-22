@@ -73,7 +73,7 @@ public class UserDomain extends BaseCreatedDateEntity {
     private List<DomainRecord> records = new ArrayList<>();
 
     public String getFullDomain() {
-        return this.label + "." + this.zone;
+        return toFullDomain().value();
     }
 
     public DomainLabel toDomainLabel() {
@@ -107,18 +107,6 @@ public class UserDomain extends BaseCreatedDateEntity {
 
     public void changeStatus(Status status) {
         this.status = status;
-    }
-
-    public void changeToActive() {
-        this.status = Status.ACTIVE;
-    }
-
-    public void changeToDeletePending() {
-        this.status = Status.DELETE_PENDING;
-    }
-
-    public void changeToAddPending() {
-        this.status = Status.ADD_PENDING;
     }
 
     public void updateExpiryDate(LocalDate expiryDate) {

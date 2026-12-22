@@ -270,7 +270,7 @@ public class PDNSService {
                                 .orElseThrow(() -> new IllegalStateException("레코드를 찾을 수 없습니다."));
                         previousContent = domainRecord.getContent();
                         previousStatus = domainRecord.getStatus();
-                        domainRecordService.updateContentAndSetPending(domainRecord, content);
+                        domainRecordService.updateContentAndStatus(domainRecord, content, Status.UPDATE_PENDING);
                     } else {
                         domainRecord = domainRecordService.createRecord(userDomain, type, content, 3600, Status.ADD_PENDING);
                     }
@@ -314,7 +314,7 @@ public class PDNSService {
                 }
 
                 // 성공한 경우에만 ACTIVE로 전환
-                domainRecordService.setStatusActive(domainRecord);
+                domainRecordService.updateStatus(domainRecord, Status.ACTIVE);
                 if (userDomain.getStatus() != Status.ACTIVE) {
                     userDomainService.setStatusActive(userDomain);
                 }
@@ -378,7 +378,7 @@ public class PDNSService {
                 UserDomain userDomain = record.getUserDomain();
                 if (action.equals(Action.REPLACE) && userDomain.getStatus() == Status.DELETE_PENDING) {
                     log.warn("삭제 대기(DELETE_PENDING) 도메인의 보류 레코드 반영 스킵: {} ({})",
-                            userDomain.getFullDomain(), record.getRecordType());
+                            userDomain.toFullDomain(), record.getRecordType());
                     continue;
                 }
 
@@ -580,7 +580,7 @@ public class PDNSService {
             throw new IllegalArgumentException("존(zone)은 필수입니다.");
         }
         restClient.delete()
-                .uri("zones/{zone}.", zone.value())
+                .uri("zones/{zone}", zone.toFqdn())
                 .header("X-API-Key", pdnsProperties.getApiKey())
                 .retrieve()
                 .toBodilessEntity();
@@ -649,7 +649,7 @@ public class PDNSService {
      * @param zone
      */
     private void patchModifyRecord(List<PDNSDto.Rrset> rrsets, DomainZone zone) {
-        restClient.patch().uri("/zones/{zone}.", zone.value())
+        restClient.patch().uri("/zones/{zone}", zone.toFqdn())
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(Map.of("rrsets", rrsets))
                 .retrieve()
@@ -715,7 +715,7 @@ public class PDNSService {
      * @param zone 업데이트 된 도메인 존
      */
     private void notifyZone(DomainZone zone) {
-        restClient.put().uri("/zones/{zone}./notify", zone.value())
+        restClient.put().uri("/zones/{zone}/notify", zone.toFqdn())
                 .retrieve()
                 .onStatus(HttpStatusCode::isError, (req, res) -> {
                     String errorBody = "";
@@ -751,7 +751,7 @@ public class PDNSService {
         List<DomainRecord> restoredSuccess = this.actionSubRecordsInPDNS(restoredList, Action.REPLACE);
         if (!restoredSuccess.isEmpty()) {
             domainRecordService.setStatusActive(restoredSuccess);
-            log.info("CNAME 등록 실패로 인한 기존 레코드 {}개 복원 완료: {}", restoredSuccess.size(), userDomain.getFullDomain());
+            log.info("CNAME 등록 실패로 인한 기존 레코드 {}개 복원 완료: {}", restoredSuccess.size(), userDomain.toFullDomain());
         }
     }
 }

@@ -155,16 +155,16 @@ class SubDNSSchedulerTest {
 
             // then: LazyInitializationException 없이 fullDomain/status 접근 성공
             assertThat(byStatus).isNotEmpty();
-            assertThat(byStatus.get(0).getUserDomain().getFullDomain()).isEqualTo("lazycheck.nulldns.top");
+            assertThat(byStatus.get(0).getUserDomain().toFullDomain().value()).isEqualTo("lazycheck.nulldns.top");
 
             assertThat(byDomain).hasSize(1);
-            assertThat(byDomain.get(0).getUserDomain().getFullDomain()).isEqualTo("lazycheck.nulldns.top");
+            assertThat(byDomain.get(0).getUserDomain().toFullDomain().value()).isEqualTo("lazycheck.nulldns.top");
 
             assertThat(byLabelZone).hasSize(1);
-            assertThat(byLabelZone.get(0).getUserDomain().getFullDomain()).isEqualTo("lazycheck.nulldns.top");
+            assertThat(byLabelZone.get(0).getUserDomain().toFullDomain().value()).isEqualTo("lazycheck.nulldns.top");
 
             assertThat(byUserAndRecord).isPresent();
-            assertThat(byUserAndRecord.get().getUserDomain().getFullDomain()).isEqualTo("lazycheck.nulldns.top");
+            assertThat(byUserAndRecord.get().getUserDomain().toFullDomain().value()).isEqualTo("lazycheck.nulldns.top");
         } finally {
             transactionTemplate.executeWithoutResult(status -> {
                 domainRecordRepository.deleteAll();
@@ -307,7 +307,7 @@ class SubDNSSchedulerTest {
             });
 
             assertThat(userDomainRepository.findById(domainId)).isEmpty();
-            assertThat(domainRecordRepository.findByUserDomainId(domainId)).isEmpty();
+            assertThat(domainRecordRepository.findByUserDomainIdIn(List.of(domainId))).isEmpty();
             mockServer.verify();
         } finally {
             ReflectionTestUtils.setField(pdnsService, "restClient", originalRestClient);

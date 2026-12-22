@@ -147,14 +147,11 @@ class UserDomainRepositoryTest {
         assertThat(domain.getExpiryDate()).isEqualTo(now.plusDays(10).plusMonths(6));
 
         // 상태 전이 메서드 테스트
-        domain.changeToActive();
+        domain.changeStatus(Status.ACTIVE);
         assertThat(domain.getStatus()).isEqualTo(Status.ACTIVE);
 
-        domain.changeToDeletePending();
+        domain.changeStatus(Status.DELETE_PENDING);
         assertThat(domain.getStatus()).isEqualTo(Status.DELETE_PENDING);
-
-        domain.changeToAddPending();
-        assertThat(domain.getStatus()).isEqualTo(Status.ADD_PENDING);
 
         domain.changeStatus(Status.UPDATE_PENDING);
         assertThat(domain.getStatus()).isEqualTo(Status.UPDATE_PENDING);
@@ -180,7 +177,7 @@ class UserDomainRepositoryTest {
     }
 
     @Test
-    @DisplayName("쿼리 메서드 findByUser, findByUserId, existsByLabelAndZone, countByUserId 등 검증")
+    @DisplayName("쿼리 메서드 findByUserId, existsByLabelAndZone, countByUserId 등 검증")
     void queryMethods_Verification() {
         // given
         UserDomain d1 = UserDomain.builder()
@@ -209,7 +206,6 @@ class UserDomainRepositoryTest {
         entityManager.clear();
 
         // when & then
-        assertThat(userDomainRepository.findByUser(testUser1)).hasSize(2);
         assertThat(userDomainRepository.findByUserId(testUser1.getId())).hasSize(2);
         assertThat(userDomainRepository.countByUserId(testUser1.getId())).isEqualTo(2);
 
@@ -242,13 +238,6 @@ class UserDomainRepositoryTest {
                 LocalDate.now(), expired.get(0).getId(), PageRequest.of(0, 10)
         );
         assertThat(nextExpired).isEmpty();
-
-        // 검색
-        List<UserDomain> searchList = userDomainRepository.findByLabelContaining("sub");
-        assertThat(searchList).hasSize(2);
-
-        Page<UserDomain> searchPage = userDomainRepository.findByLabelContaining("test", PageRequest.of(0, 10));
-        assertThat(searchPage.getContent()).hasSize(1);
     }
 
     @Test
@@ -291,15 +280,11 @@ class UserDomainRepositoryTest {
         assertThat(byZone.getContent()).extracting(UserDomain::getFullDomain)
                 .containsExactly("alpha.example.org");
 
-        // 3) fullDomain(label.zone) 검색
+        // 3) fullDomain(label.zone) 검색 및 user Fetch 검증
         Page<UserDomain> byFull = userDomainRepository.searchByFullDomain("Gamma.NullDNS.top", sortedByLabel);
         assertThat(byFull.getContent()).extracting(UserDomain::getFullDomain)
                 .containsExactly("gamma.nulldns.top");
-
-        // 4) List 반환 오버로드 및 user Fetch 검증
-        List<UserDomain> listResult = userDomainRepository.searchByFullDomain("nulldns.top");
-        assertThat(listResult).hasSize(2);
-        assertThat(listResult).allSatisfy(d -> assertThat(d.getUser().getProviderId()).isNotBlank());
+        assertThat(byFull.getContent()).allSatisfy(d -> assertThat(d.getUser().getProviderId()).isNotBlank());
     }
 
     @Test

@@ -169,7 +169,7 @@ public class SubDNSScheduler {
                         && latest.getStatus() == Status.ADD_PENDING
                         && domainRecordService.getRecordsByDomain(latest).isEmpty()) {
                     userDomainService.deleteUserDomain(latest);
-                    log.warn("레코드 없는 고아 ADD_PENDING 도메인 정리: {}", latest.getFullDomain());
+                    log.warn("레코드 없는 고아 ADD_PENDING 도메인 정리: {}", latest.toFullDomain());
                 }
             }
         } finally {

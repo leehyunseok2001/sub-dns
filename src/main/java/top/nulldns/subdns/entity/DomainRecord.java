@@ -75,22 +75,6 @@ public class DomainRecord extends BaseUpdatedDateEntity {
         this.status = status;
     }
 
-    public void changeToActive() {
-        this.status = Status.ACTIVE;
-    }
-
-    public void changeToUpdatePending() {
-        this.status = Status.UPDATE_PENDING;
-    }
-
-    public void changeToDeletePending() {
-        this.status = Status.DELETE_PENDING;
-    }
-
-    public void changeToAddPending() {
-        this.status = Status.ADD_PENDING;
-    }
-
     public void assignUserDomain(UserDomain userDomain) {
         this.userDomain = userDomain;
     }

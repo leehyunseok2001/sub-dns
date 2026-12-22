@@ -146,20 +146,14 @@ class DomainRecordRepositoryTest {
         record.updateTtl(7200);
         assertThat(record.getTtl()).isEqualTo(7200);
 
-        record.changeToActive();
-        assertThat(record.getStatus()).isEqualTo(Status.ACTIVE);
-
-        record.changeToUpdatePending();
-        assertThat(record.getStatus()).isEqualTo(Status.UPDATE_PENDING);
-
-        record.changeToDeletePending();
-        assertThat(record.getStatus()).isEqualTo(Status.DELETE_PENDING);
-
-        record.changeToAddPending();
-        assertThat(record.getStatus()).isEqualTo(Status.ADD_PENDING);
-
         record.changeStatus(Status.ACTIVE);
         assertThat(record.getStatus()).isEqualTo(Status.ACTIVE);
+
+        record.changeStatus(Status.UPDATE_PENDING);
+        assertThat(record.getStatus()).isEqualTo(Status.UPDATE_PENDING);
+
+        record.changeStatus(Status.DELETE_PENDING);
+        assertThat(record.getStatus()).isEqualTo(Status.DELETE_PENDING);
     }
 
     @Test
@@ -200,9 +194,6 @@ class DomainRecordRepositoryTest {
         // when & then
         List<DomainRecord> byDomain = domainRecordRepository.findByUserDomain(domainForQuery);
         assertThat(byDomain).hasSize(3);
-
-        List<DomainRecord> byDomainId = domainRecordRepository.findByUserDomainId(domainForQuery.getId());
-        assertThat(byDomainId).hasSize(3);
 
         List<DomainRecord> byLabelAndZone = domainRecordRepository
                 .findByUserDomain_LabelAndUserDomain_Zone("recordtest", "nulldns.top");
@@ -349,7 +340,7 @@ class DomainRecordRepositoryTest {
 
         // then
         assertThat(userDomainRepository.findById(testDomain.getId())).isEmpty();
-        assertThat(domainRecordRepository.findByUserDomainId(testDomain.getId())).isEmpty();
+        assertThat(domainRecordRepository.findByUserDomainIdIn(List.of(testDomain.getId()))).isEmpty();
     }
 
     @Test

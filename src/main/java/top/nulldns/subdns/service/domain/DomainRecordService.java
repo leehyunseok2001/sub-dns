@@ -43,21 +43,6 @@ public class DomainRecordService {
         return saved;
     }
 
-    public DomainRecord createRecord(UserDomain userDomain, RecordType recordType, String content) {
-        return createRecord(userDomain, recordType, content, 3600, Status.ADD_PENDING);
-    }
-
-    public void updateContent(DomainRecord record, String content) {
-        record.updateContent(content);
-        domainRecordRepository.save(record);
-    }
-
-    public void updateContentAndSetPending(DomainRecord record, String content) {
-        record.changeToUpdatePending();
-        record.updateContent(content);
-        domainRecordRepository.save(record);
-    }
-
     public void updateStatus(DomainRecord record, Status status) {
         record.changeStatus(status);
         domainRecordRepository.save(record);
@@ -69,21 +54,16 @@ public class DomainRecordService {
         domainRecordRepository.save(record);
     }
 
-    public void setStatusActive(DomainRecord record) {
-        record.changeToActive();
-        domainRecordRepository.save(record);
-    }
-
     public void setStatusActive(List<DomainRecord> records) {
         for (DomainRecord record : records) {
-            record.changeToActive();
+            record.changeStatus(Status.ACTIVE);
         }
         domainRecordRepository.saveAll(records);
     }
 
     public void setDeletePending(List<DomainRecord> records) {
         for (DomainRecord record : records) {
-            record.changeToDeletePending();
+            record.changeStatus(Status.DELETE_PENDING);
         }
         domainRecordRepository.saveAll(records);
     }

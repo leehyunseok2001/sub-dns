@@ -16,8 +16,6 @@ import java.util.Optional;
 
 public interface UserDomainRepository extends JpaRepository<UserDomain, Long> {
 
-    List<UserDomain> findByUser(User user);
-
     @EntityGraph(attributePaths = {"user"})
     @Query("SELECT u FROM UserDomain u WHERE u.user.id = :userId")
     List<UserDomain> findByUserId(@Param("userId") Long userId);
@@ -39,10 +37,6 @@ public interface UserDomainRepository extends JpaRepository<UserDomain, Long> {
 
     List<UserDomain> findByExpiryDateBeforeAndIdGreaterThanOrderByIdAsc(LocalDate now, Long lastId, Pageable pageable);
 
-    Page<UserDomain> findByLabelContaining(String label, Pageable pageable);
-
-    List<UserDomain> findByLabelContaining(String label);
-
     @Override
     @EntityGraph(attributePaths = {"user"})
     Optional<UserDomain> findById(Long id);
@@ -58,8 +52,4 @@ public interface UserDomainRepository extends JpaRepository<UserDomain, Long> {
     @EntityGraph(attributePaths = {"user"})
     @Query("SELECT u FROM UserDomain u WHERE LOWER(CONCAT(u.label, '.', u.zone)) LIKE LOWER(CONCAT('%', :query, '%'))")
     Page<UserDomain> searchByFullDomain(@Param("query") String query, Pageable pageable);
-
-    @EntityGraph(attributePaths = {"user"})
-    @Query("SELECT u FROM UserDomain u WHERE LOWER(CONCAT(u.label, '.', u.zone)) LIKE LOWER(CONCAT('%', :query, '%'))")
-    List<UserDomain> searchByFullDomain(@Param("query") String query);
 }

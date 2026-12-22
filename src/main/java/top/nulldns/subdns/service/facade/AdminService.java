@@ -89,9 +89,9 @@ public class AdminService {
     public Page<AdminDomainDto> searchDomainsPaged(String query, Pageable pageable) {
         Page<UserDomain> domains;
         if (query == null || query.isBlank()) {
-            domains = userDomainRepository.findAll(pageable);
+            domains = userDomainService.getAllDomainsPaged(pageable);
         } else {
-            domains = userDomainRepository.searchByFullDomain(query.trim(), pageable);
+            domains = userDomainService.searchDomainsPaged(query.trim(), pageable);
         }
 
         Map<Long, List<DomainRecord>> recordsMap = fetchRecordsGroupedByDomainId(domains.getContent());
@@ -105,17 +105,6 @@ public class AdminService {
 
     public void updateExpiryDate(Long domainId, LocalDate newExpiryDate) {
         userDomainService.updateExpiryDate(domainId, newExpiryDate);
-    }
-
-    public List<AdminDomainDto> searchDomains(String query) {
-        List<UserDomain> domains;
-        if (query == null || query.isBlank()) {
-            domains = userDomainService.getAllDomains();
-        } else {
-            domains = userDomainRepository.searchByFullDomain(query.trim());
-        }
-
-        return toPerRecordDtos(domains);
     }
 
     private Map<Long, List<DomainRecord>> fetchRecordsGroupedByDomainId(List<UserDomain> domains) {

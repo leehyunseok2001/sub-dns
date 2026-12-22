@@ -18,9 +18,6 @@ public interface DomainRecordRepository extends JpaRepository<DomainRecord, Long
     @EntityGraph(attributePaths = {"userDomain"})
     List<DomainRecord> findByUserDomain(UserDomain userDomain);
 
-    @Query("SELECT d FROM DomainRecord d WHERE d.userDomain.id = :domainId")
-    List<DomainRecord> findByUserDomainId(@Param("domainId") Long domainId);
-
     @EntityGraph(attributePaths = {"userDomain"})
     List<DomainRecord> findByUserDomainIdIn(List<Long> domainIds);
 

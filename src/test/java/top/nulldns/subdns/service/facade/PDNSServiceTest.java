@@ -126,7 +126,6 @@ class PDNSServiceTest {
         // 기존에 A 레코드가 존재함
         given(domainRecordService.getRecordTypes(FullDomain.of(subDomain, zone))).willReturn(Set.of(RecordType.A));
         given(userDomainService.isOwnerOfDomain(user, FullDomain.of(subDomain, zone))).willReturn(true);
-        given(userDomainService.getExpiryDate(user, FullDomain.of(subDomain, zone))).willReturn(LocalDate.now().plusMonths(6));
         given(userDomainService.getUserDomain(FullDomain.of(subDomain, zone))).willReturn(Optional.of(userDomain));
 
         // 기존 A 레코드 엔티티
@@ -225,7 +224,6 @@ class PDNSServiceTest {
         // 기존에 A 레코드가 존재함
         given(domainRecordService.getRecordTypes(FullDomain.of(subDomain, zone))).willReturn(Set.of(RecordType.A));
         given(userDomainService.isOwnerOfDomain(user, FullDomain.of(subDomain, zone))).willReturn(true);
-        given(userDomainService.getExpiryDate(user, FullDomain.of(subDomain, zone))).willReturn(LocalDate.now().plusMonths(6));
         given(userDomainService.getUserDomain(FullDomain.of(subDomain, zone))).willReturn(Optional.of(userDomain));
 
         // 기존 A 레코드 엔티티
@@ -274,7 +272,7 @@ class PDNSServiceTest {
         // 1. 기존 레코드 삭제 호출 확인
         verify(domainRecordService).deleteRecords(List.of(oldRecord));
         // 2. 신규 CNAME 엔티티 ACTIVE 확정 확인
-        verify(domainRecordService).setStatusActive(newCname);
+        verify(domainRecordService).updateStatus(newCname, Status.ACTIVE);
         // 3. 복원 로직은 절대 호출되지 않았어야 함
         verify(domainRecordService, never()).createRecord(eq(userDomain), eq(RecordType.A), any(), anyInt(), any());
     }
@@ -351,7 +349,7 @@ class PDNSServiceTest {
 
         // then
         verify(userDomainService, never()).createUserDomain(any(), any(FullDomain.class), any(), any());
-        verify(domainRecordService).setStatusActive(newA);
+        verify(domainRecordService).updateStatus(newA, Status.ACTIVE);
         verify(userDomainService).setStatusActive(orphanDomain);
     }
 
@@ -670,7 +668,7 @@ class PDNSServiceTest {
                 .hasMessageContaining("PowerDNS 레코드 반영에 실패했습니다.");
 
         verify(domainRecordService).updateContentAndStatus(pendingA, "1.1.1.1", Status.ADD_PENDING);
-        verify(domainRecordService, never()).setStatusActive(pendingA);
+        verify(domainRecordService, never()).updateStatus(pendingA, Status.ACTIVE);
     }
 
     @Test

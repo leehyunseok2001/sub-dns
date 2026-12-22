@@ -113,7 +113,7 @@ class AdminServiceTest {
         DomainRecord r2a = createRecord(201L, d2, RecordType.CNAME, "target.example.com.", Status.ADD_PENDING);
 
         Pageable pageable = PageRequest.of(0, 10, Sort.by(Sort.Direction.ASC, "label"));
-        when(userDomainRepository.findAll(pageable))
+        when(userDomainService.getAllDomainsPaged(pageable))
                 .thenReturn(new PageImpl<>(List.of(d1, d2, d3), pageable, 3));
         when(domainRecordRepository.findByUserDomainIdIn(List.of(10L, 20L, 30L)))
                 .thenReturn(List.of(r1a, r1b, r2a));
@@ -143,13 +143,10 @@ class AdminServiceTest {
         assertThat(dto3.domainStatus()).isEqualTo(Status.ACTIVE);
 
         verify(domainRecordRepository).findByUserDomainIdIn(List.of(10L, 20L, 30L));
-        verify(domainRecordRepository, never()).findByUserDomainId(10L);
-        verify(domainRecordRepository, never()).findByUserDomainId(20L);
-        verify(domainRecordRepository, never()).findByUserDomainId(30L);
     }
 
     @Test
-    @DisplayName("searchDomainsPaged: 검색어 입력 시 trim 후 searchByFullDomain(query, pageable) 호출")
+    @DisplayName("searchDomainsPaged: 검색어 입력 시 trim 후 userDomainService.searchDomainsPaged(query, pageable) 호출")
     void searchDomainsPaged_WithQuery_CallsSearchByFullDomain() {
         // given
         User user = createUser(1L, "gh-100");
@@ -157,7 +154,7 @@ class AdminServiceTest {
         DomainRecord r1 = createRecord(101L, d1, RecordType.A, "10.0.0.1", Status.ACTIVE);
 
         Pageable pageable = PageRequest.of(0, 10, Sort.by(Sort.Direction.ASC, "label"));
-        when(userDomainRepository.searchByFullDomain("api.sub.nulldns", pageable))
+        when(userDomainService.searchDomainsPaged("api.sub.nulldns", pageable))
                 .thenReturn(new PageImpl<>(List.of(d1), pageable, 1));
         when(domainRecordRepository.findByUserDomainIdIn(List.of(10L)))
                 .thenReturn(List.of(r1));
@@ -168,7 +165,7 @@ class AdminServiceTest {
         // then
         assertThat(result.getContent()).hasSize(1);
         assertThat(result.getContent().get(0).fullDomain()).isEqualTo("api.sub.nulldns.top");
-        verify(userDomainRepository).searchByFullDomain("api.sub.nulldns", pageable);
+        verify(userDomainService).searchDomainsPaged("api.sub.nulldns", pageable);
     }
 
     @Test
@@ -176,7 +173,7 @@ class AdminServiceTest {
     void searchDomainsPaged_EmptyPage_SkipsBatchRecordQuery() {
         // given
         Pageable pageable = PageRequest.of(0, 10, Sort.by(Sort.Direction.ASC, "label"));
-        when(userDomainRepository.searchByFullDomain("missing", pageable))
+        when(userDomainService.searchDomainsPaged("missing", pageable))
                 .thenReturn(Page.empty(pageable));
 
         // when
@@ -188,8 +185,8 @@ class AdminServiceTest {
     }
 
     @Test
-    @DisplayName("searchDomains & getDomainsByUser: findByUserDomainIdIn 배치 조회 및 searchByFullDomain 사용 검증")
-    void searchDomainsAndGetDomainsByUser_UseBatchFetch() {
+    @DisplayName("getDomainsByUser: findByUserDomainIdIn 배치 조회 검증")
+    void getDomainsByUser_UsesBatchFetch() {
         // given
         User user = createUser(1L, "gh-100");
         UserDomain d1 = createDomain(10L, user, "web", "nulldns.top", Status.ACTIVE);
@@ -197,20 +194,15 @@ class AdminServiceTest {
         DomainRecord r1 = createRecord(101L, d1, RecordType.A, "1.1.1.1", Status.ACTIVE);
         DomainRecord r2 = createRecord(102L, d1, RecordType.AAAA, "::1", Status.ACTIVE);
 
-        when(userDomainRepository.searchByFullDomain("nulldns.top")).thenReturn(List.of(d1, d2));
         when(userDomainRepository.findByUserId(1L)).thenReturn(List.of(d1, d2));
         when(domainRecordRepository.findByUserDomainIdIn(List.of(10L, 20L))).thenReturn(List.of(r1, r2));
 
         // when
-        List<AdminDomainDto> searchResult = adminService.searchDomains(" nulldns.top ");
         List<AdminDomainDto> userResult = adminService.getDomainsByUser(1L);
 
         // then
-        assertThat(searchResult).hasSize(3);
         assertThat(userResult).hasSize(3);
-        verify(userDomainRepository).searchByFullDomain("nulldns.top");
-        verify(domainRecordRepository, never()).findByUserDomainId(10L);
-        verify(domainRecordRepository, never()).findByUserDomainId(20L);
+        verify(domainRecordRepository).findByUserDomainIdIn(List.of(10L, 20L));
     }
 
     @Test

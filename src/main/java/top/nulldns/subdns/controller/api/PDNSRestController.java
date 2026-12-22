@@ -115,7 +115,10 @@ public class PDNSRestController {
         }
 
         List<HaveDomainsDto> haveDomains = userDomains.stream()
-                .map(d -> new HaveDomainsDto(d.getLabel(), d.getZone(), d.getExpiryDate()))
+                .map(d -> {
+                    FullDomain fd = d.toFullDomain();
+                    return new HaveDomainsDto(fd.labelValue(), fd.zoneValue(), d.getExpiryDate());
+                })
                 .toList();
 
         return ResponseEntity.ok(haveDomains);

@@ -75,51 +75,22 @@ class DomainRecordServiceTest {
     }
 
     @Test
-    @DisplayName("createRecord(3개 파라미터): ttl=3600, status=ADD_PENDING 기본값으로 생성 및 저장")
-    void createRecord_WithDefaultArgs_SavesWithDefaults() {
+    @DisplayName("updateStatus: status를 지정 상태로 변경 후 저장한다")
+    void updateStatus_UpdatesStatusAndSaves() {
         // given
-        UserDomain userDomain = UserDomain.builder().id(1L).build();
-        DomainRecord record = DomainRecord.builder()
-                .id(11L)
-                .userDomain(userDomain)
-                .recordType(RecordType.TXT)
-                .content("sample-text")
-                .ttl(3600)
-                .status(Status.ADD_PENDING)
-                .build();
-        given(domainRecordRepository.save(any(DomainRecord.class))).willReturn(record);
+        DomainRecord record = DomainRecord.builder().id(1L).status(Status.ADD_PENDING).build();
 
         // when
-        DomainRecord result = domainRecordService.createRecord(userDomain, RecordType.TXT, "sample-text");
+        domainRecordService.updateStatus(record, Status.ACTIVE);
 
         // then
-        assertThat(result).isNotNull();
-        assertThat(result.getId()).isEqualTo(11L);
-
-        ArgumentCaptor<DomainRecord> captor = ArgumentCaptor.forClass(DomainRecord.class);
-        verify(domainRecordRepository).save(captor.capture());
-        DomainRecord captured = captor.getValue();
-        assertThat(captured.getTtl()).isEqualTo(3600);
-        assertThat(captured.getStatus()).isEqualTo(Status.ADD_PENDING);
-    }
-
-    @Test
-    @DisplayName("updateContent: content 필드를 수정하고 저장한다")
-    void updateContent_UpdatesContentAndSaves() {
-        // given
-        DomainRecord record = DomainRecord.builder().id(1L).content("old-ip").build();
-
-        // when
-        domainRecordService.updateContent(record, "new-ip");
-
-        // then
-        assertThat(record.getContent()).isEqualTo("new-ip");
+        assertThat(record.getStatus()).isEqualTo(Status.ACTIVE);
         verify(domainRecordRepository).save(record);
     }
 
     @Test
-    @DisplayName("updateContentAndSetPending: content 수정 및 status를 UPDATE_PENDING으로 변경 후 저장한다")
-    void updateContentAndSetPending_UpdatesContentAndStatusAndSaves() {
+    @DisplayName("updateContentAndStatus: content 수정 및 status를 지정 상태로 변경 후 저장한다")
+    void updateContentAndStatus_UpdatesContentAndStatusAndSaves() {
         // given
         DomainRecord record = DomainRecord.builder()
                 .id(1L)
@@ -128,25 +99,11 @@ class DomainRecordServiceTest {
                 .build();
 
         // when
-        domainRecordService.updateContentAndSetPending(record, "new-ip");
+        domainRecordService.updateContentAndStatus(record, "new-ip", Status.UPDATE_PENDING);
 
         // then
         assertThat(record.getContent()).isEqualTo("new-ip");
         assertThat(record.getStatus()).isEqualTo(Status.UPDATE_PENDING);
-        verify(domainRecordRepository).save(record);
-    }
-
-    @Test
-    @DisplayName("setStatusActive(단건): status를 ACTIVE로 변경 후 저장한다")
-    void setStatusActive_Single_UpdatesStatusToActive() {
-        // given
-        DomainRecord record = DomainRecord.builder().id(1L).status(Status.ADD_PENDING).build();
-
-        // when
-        domainRecordService.setStatusActive(record);
-
-        // then
-        assertThat(record.getStatus()).isEqualTo(Status.ACTIVE);
         verify(domainRecordRepository).save(record);
     }
 
@@ -363,8 +320,6 @@ class DomainRecordServiceTest {
         FullDomain fullDomain = FullDomain.of("sub", "nulldns.top");
 
         assertThatThrownBy(() -> domainRecordService.createRecord(userDomain, null, "1.2.3.4", 3600, Status.ADD_PENDING))
-                .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> domainRecordService.createRecord(userDomain, null, "1.2.3.4"))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> domainRecordService.getRecord(userDomain, null))
                 .isInstanceOf(IllegalArgumentException.class);
