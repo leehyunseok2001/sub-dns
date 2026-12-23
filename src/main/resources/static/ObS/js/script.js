@@ -515,3 +515,90 @@ function toggleMenu(e, el) {
 document.addEventListener('click', () => {
   document.querySelectorAll('.user-dropdown').forEach(d => d.classList.remove('show'));
 });
+
+function openMobileLeavePopup() {
+  document.getElementById('mobileLeavePopup')?.classList.remove('hidden');
+  document.getElementById('headerNav')?.classList.remove('active');
+}
+
+function closeMobileLeavePopup() {
+  document.getElementById('mobileLeavePopup')?.classList.add('hidden');
+}
+
+// CSP 준수를 위해 공통 헤더·페이지별 이벤트와 초기화를 외부 JS에서 일괄 바인딩
+document.addEventListener('DOMContentLoaded', () => {
+  document.querySelectorAll('[data-href]').forEach(el => {
+    el.addEventListener('click', () => {
+      const target = el.dataset.href;
+      if (target) location.href = target;
+    });
+  });
+
+  document.getElementById('mobileMenuBtn')?.addEventListener('click', () => {
+    document.getElementById('headerNav')?.classList.toggle('active');
+  });
+
+  document.querySelectorAll('[data-action="open-mobile-leave"]').forEach(el => {
+    el.addEventListener('click', openMobileLeavePopup);
+  });
+  document.querySelectorAll('[data-action="close-mobile-leave"]').forEach(el => {
+    el.addEventListener('click', closeMobileLeavePopup);
+  });
+  document.querySelectorAll('[data-action="confirm-mobile-leave"]').forEach(el => {
+    el.addEventListener('click', () => {
+      closeMobileLeavePopup();
+      leave();
+    });
+  });
+  document.querySelectorAll('[data-action="toggle-user-menu"]').forEach(el => {
+    el.addEventListener('click', e => toggleMenu(e, el));
+  });
+  document.querySelectorAll('[data-action="logout"]').forEach(el => {
+    el.addEventListener('click', e => {
+      e.preventDefault();
+      logout();
+    });
+  });
+  document.querySelectorAll('[data-action="leave"]').forEach(el => {
+    el.addEventListener('click', e => {
+      e.preventDefault();
+      leave();
+    });
+  });
+
+  document.getElementById('searchBtn')?.addEventListener('click', searchDomain);
+  document.getElementById('searchInput')?.addEventListener('keydown', e => {
+    if (e.key === 'Enter') searchDomain();
+  });
+
+  document.getElementById('githubLoginBtn')?.addEventListener('click', loginWithGitHub);
+  document.getElementById('googleLoginBtn')?.addEventListener('click', loginWithGoogle);
+
+  document.getElementById('saveBtn')?.addEventListener('click', submitRegistration);
+  document.getElementById('deleteDomainBtn')?.addEventListener('click', deleteDomain);
+
+  const mainEl = document.getElementById('content');
+  if (mainEl?.dataset.page === 'domain-list') {
+    loadUserDomains();
+  } else if (mainEl?.dataset.page === 'domain-detail') {
+    const subDomainParam = mainEl.dataset.subDomain;
+    const zoneParam = mainEl.dataset.zone;
+    const isNewParam = mainEl.dataset.isNew === 'true';
+    if (subDomainParam && zoneParam) {
+      openDomainDetail(subDomainParam, zoneParam, isNewParam);
+    }
+  }
+
+  const signupForm = document.getElementById('signupForm');
+  const agreeCheckbox = document.getElementById('agree');
+  const signupBtn = document.getElementById('signupBtn');
+  if (signupForm && agreeCheckbox && signupBtn) {
+    agreeCheckbox.addEventListener('change', () => {
+      signupBtn.disabled = !agreeCheckbox.checked;
+    });
+    signupForm.addEventListener('submit', () => {
+      signupBtn.disabled = true;
+      signupBtn.textContent = '처리 중...';
+    });
+  }
+});

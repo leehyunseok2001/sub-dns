@@ -8,7 +8,8 @@
 <body>
     <header th:replace="~{fragments/layout :: header}"></header>
 
-    <main id="content">
+    <main id="content" data-page="domain-detail"
+          th:attr="data-sub-domain=${subDomain},data-zone=${zone},data-is-new=${isNew}">
         <h2 id="domainTitle" th:text="${isNew} ? |신규 도메인 등록 (${subDomain}.${zone})| : |도메인 상세 설정 (${subDomain}.${zone})|">도메인 상세</h2>
         <div class="record-form-hint">
             사용할 레코드 타입을 체크하고 값을 입력하세요. 체크 해제된 레코드는 저장 시 삭제됩니다.<br>
@@ -65,25 +66,12 @@
             <input type="text" data-record-input="CNAME" placeholder="예: nulldns.top" disabled>
         </div>
 
-        <button id="saveBtn" onclick="submitRegistration()" th:text="${isNew} ? '등록 완료' : '저장 완료'">저장 완료</button>
-        <button class="btn-cancel" th:if="${!isNew}" onclick="deleteDomain()">도메인 삭제</button>
-        <button class="btn-cancel" onclick="location.href='/domains'">취소</button>
+        <button type="button" id="saveBtn" th:text="${isNew} ? '등록 완료' : '저장 완료'">저장 완료</button>
+        <button type="button" id="deleteDomainBtn" class="btn-cancel" th:if="${!isNew}">도메인 삭제</button>
+        <button type="button" class="btn-cancel" data-href="/domains">취소</button>
     </main>
 
     <div th:replace="~{fragments/layout :: footer}"></div>
     <div th:replace="~{fragments/layout :: scripts}"></div>
-    <script th:inline="javascript">
-        /*<![CDATA[*/
-        const subDomainParam = /*[[${subDomain}]]*/ null;
-        const zoneParam = /*[[${zone}]]*/ null;
-        const isNewParam = /*[[${isNew}]]*/ false;
-
-        document.addEventListener('DOMContentLoaded', () => {
-            if (subDomainParam && zoneParam) {
-                openDomainDetail(subDomainParam, zoneParam, isNewParam);
-            }
-        });
-        /*]]>*/
-    </script>
 </body>
 </html>

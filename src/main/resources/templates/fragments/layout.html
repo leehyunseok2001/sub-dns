@@ -32,10 +32,10 @@
 
 <body>
 <header th:fragment="header">
-    <h1 onclick="location.href='/'">
+    <h1 data-href="/">
         <span class="brand-null">Null</span>DNS
     </h1>
-    <div class="mobile-menu-btn" onclick="document.getElementById('headerNav').classList.toggle('active')">
+    <div id="mobileMenuBtn" class="mobile-menu-btn">
         <svg viewBox="0 0 24 24" width="24" height="24" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
             <line x1="3" y1="12" x2="21" y2="12"></line>
             <line x1="3" y1="6" x2="21" y2="6"></line>
@@ -44,7 +44,7 @@
     </div>
     <nav id="headerNav">
         <!-- 모바일 전용 닉네임 (가장 상단 배치) -->
-        <div class="mobile-only mobile-user-greeting" th:if="${isLoggedIn}" onclick="openMobileLeavePopup()" th:text="|${userId}님|"></div>
+        <div class="mobile-only mobile-user-greeting" th:if="${isLoggedIn}" data-action="open-mobile-leave" th:text="|${userId}님|"></div>
 
         <a href="/">도메인 검색</a>
         <a href="/domains" th:if="${isLoggedIn}">도메인 관리</a>
@@ -57,10 +57,10 @@
             <th:block th:if="${isLoggedIn}">
                 <a href="/admin" th:if="${isAdmin}" class="nav-admin-link">관리자</a>
                 <div class="user-menu-container">
-                    <span class="user-name" onclick="toggleMenu(event, this)" th:text="|${userId}님|">사용자님</span>
+                    <span class="user-name" data-action="toggle-user-menu" th:text="|${userId}님|">사용자님</span>
                     <div class="user-dropdown">
-                        <a href="#" onclick="logout(); return false;" class="btn-logout">로그아웃</a>
-                        <a href="#" onclick="leave(); return false;" class="nav-leave-link">회원탈퇴</a>
+                        <a href="#" data-action="logout" class="btn-logout">로그아웃</a>
+                        <a href="#" data-action="leave" class="nav-leave-link">회원탈퇴</a>
                     </div>
                 </div>
             </th:block>
@@ -68,7 +68,7 @@
 
         <!-- 모바일 전용 하단 UI -->
         <th:block th:if="${isLoggedIn}">
-            <a href="#" onclick="logout(); return false;" class="mobile-only mobile-btn-logout">로그아웃</a>
+            <a href="#" data-action="logout" class="mobile-only mobile-btn-logout">로그아웃</a>
             <a href="/admin" th:if="${isAdmin}" class="mobile-only mobile-nav-admin">관리자</a>
         </th:block>
         <th:block th:if="${!isLoggedIn}">
@@ -82,21 +82,11 @@
             <h3>회원탈퇴</h3>
             <p>회원탈퇴 관련 안내창입니다.<br>진행하시겠습니까?</p>
             <div class="modal-actions">
-                <button class="btn-cancel btn-sm" onclick="closeMobileLeavePopup()">취소</button>
-                <button class="btn-sm btn-danger" onclick="closeMobileLeavePopup(); leave()">회원탈퇴 진행</button>
+                <button type="button" class="btn-cancel btn-sm" data-action="close-mobile-leave">취소</button>
+                <button type="button" class="btn-sm btn-danger" data-action="confirm-mobile-leave">회원탈퇴 진행</button>
             </div>
         </div>
     </div>
-    
-    <script>
-        function openMobileLeavePopup() {
-            document.getElementById('mobileLeavePopup').classList.remove('hidden');
-            document.getElementById('headerNav').classList.remove('active'); // 햄버거 메뉴 닫기
-        }
-        function closeMobileLeavePopup() {
-            document.getElementById('mobileLeavePopup').classList.add('hidden');
-        }
-    </script>
 </header>
 
 <div th:fragment="footer" class="service-info">
@@ -123,9 +113,6 @@
 
 <div th:fragment="scripts">
     <script src="../../static/ObS/js/script.js" th:src="|${staticUrl}js/script.js|"></script>
-    <script th:inline="javascript">
-        const staticUrl = /*[[${staticUrl}]]*/ 'https://objectstorage.ap-chuncheon-1.oraclecloud.com/n/axxumyz085bt/b/nulldns.top/o/';
-    </script>
 </div>
 </body>
 </html>

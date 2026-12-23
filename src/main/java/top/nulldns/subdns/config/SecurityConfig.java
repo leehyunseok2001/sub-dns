@@ -4,6 +4,7 @@ import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import lombok.RequiredArgsConstructor;
 import org.springframework.boot.autoconfigure.security.servlet.PathRequest;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -17,10 +18,13 @@ import org.springframework.security.web.csrf.CsrfTokenRequestAttributeHandler;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
+import java.net.URI;
 
 @Configuration
 @EnableWebSecurity
+@RequiredArgsConstructor
 public class SecurityConfig {
+    private final StorageProperties storageProperties;
     @Bean
     public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
         CsrfTokenRequestAttributeHandler requestHandler = new CsrfTokenRequestAttributeHandler();
@@ -63,9 +67,66 @@ public class SecurityConfig {
                         .clearAuthentication(true)
                         .deleteCookies("JSESSIONID")
                 )
-                .addFilterAfter(new CsrfCookieFilter(), CsrfFilter.class);
+                .addFilterAfter(new CsrfCookieFilter(), CsrfFilter.class)
+                .addFilterAfter(new CspHeaderFilter(extractOrigin(storageProperties.getStaticUrl())), CsrfCookieFilter.class);
 
         return http.build();
+    }
+
+    // staticUrl에서 scheme://host[:port] 출처만 추출 (CSP 소스용)
+    static String extractOrigin(String staticUrl) {
+        if (staticUrl == null || staticUrl.isBlank()) {
+            return "";
+        }
+        try {
+            URI uri = URI.create(staticUrl.trim());
+            if (uri.getScheme() == null || uri.getHost() == null) {
+                return "";
+            }
+            int port = uri.getPort();
+            return uri.getScheme() + "://" + uri.getHost() + (port > 0 ? ":" + port : "");
+        } catch (IllegalArgumentException e) {
+            return "";
+        }
+    }
+
+    // 경로별 CSP 헤더 적용 (/admin/** 엄격 적용, 일반 페이지는 AdSense 고려해 Report-Only 적용)
+    private static final class CspHeaderFilter extends OncePerRequestFilter {
+        private final String adminCsp;
+        private final String publicReportOnlyCsp;
+
+        private CspHeaderFilter(String staticOrigin) {
+            String originPart = (staticOrigin != null && !staticOrigin.isBlank()) ? " " + staticOrigin : "";
+            this.adminCsp = "default-src 'self'; "
+                    + "script-src 'self'" + originPart + "; "
+                    + "style-src 'self'" + originPart + "; "
+                    + "img-src 'self'" + originPart + " data:; "
+                    + "connect-src 'self'; "
+                    + "object-src 'none'; base-uri 'self'; frame-ancestors 'none'";
+
+            this.publicReportOnlyCsp = "default-src 'self'; "
+                    + "script-src 'self'" + originPart
+                    + " https://pagead2.googlesyndication.com https://googleads.g.doubleclick.net"
+                    + " https://ep1.adtrafficquality.google https://ep2.adtrafficquality.google; "
+                    + "style-src 'self' 'unsafe-inline'" + originPart + "; "
+                    + "img-src 'self'" + originPart
+                    + " data: https://pagead2.googlesyndication.com https://googleads.g.doubleclick.net https://tpc.googlesyndication.com; "
+                    + "frame-src 'self' https://googleads.g.doubleclick.net https://tpc.googlesyndication.com https://ep2.adtrafficquality.google; "
+                    + "connect-src 'self' https://pagead2.googlesyndication.com https://ep1.adtrafficquality.google; "
+                    + "object-src 'none'; base-uri 'self'; frame-ancestors 'self'";
+        }
+
+        @Override
+        protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
+                throws ServletException, IOException {
+            String uri = request.getRequestURI();
+            if (uri != null && (uri.equals("/admin") || uri.startsWith("/admin/"))) {
+                response.setHeader("Content-Security-Policy", adminCsp);
+            } else if (uri == null || (!uri.equals("/test") && !uri.startsWith("/test/"))) {
+                response.setHeader("Content-Security-Policy-Report-Only", publicReportOnlyCsp);
+            }
+            filterChain.doFilter(request, response);
+        }
     }
 
     private static final class CsrfCookieFilter extends OncePerRequestFilter {
@@ -74,7 +135,6 @@ public class SecurityConfig {
                 throws ServletException, IOException {
             CsrfToken csrfToken = (CsrfToken) request.getAttribute(CsrfToken.class.getName());
             if (csrfToken != null) {
-                // Force token to be resolved and cookie to be written
                 csrfToken.getToken();
             }
             filterChain.doFilter(request, response);
