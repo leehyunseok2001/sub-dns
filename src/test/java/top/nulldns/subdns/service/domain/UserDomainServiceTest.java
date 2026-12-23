@@ -418,14 +418,6 @@ class UserDomainServiceTest {
     }
 
     @Test
-    @DisplayName("updateExpiryDate: 만료일이 null이면 IllegalArgumentException을 던진다")
-    void updateExpiryDate_NullDate_ThrowsIllegalArgument() {
-        assertThatThrownBy(() -> userDomainService.updateExpiryDate(1L, null))
-                .isInstanceOf(IllegalArgumentException.class);
-        verify(userDomainRepository, never()).save(any());
-    }
-
-    @Test
     @DisplayName("updateExpiryDate: 미존재 domainId면 NoSuchElementException을 던진다")
     void updateExpiryDate_MissingDomain_ThrowsNoSuchElement() {
         given(userDomainRepository.findById(999L)).willReturn(Optional.empty());
@@ -549,20 +541,15 @@ class UserDomainServiceTest {
     }
 
     @Test
-    @DisplayName("UserDomain: expiryDate/maximumExpiryDate null 방어 및 만료일 단축 방지")
+    @DisplayName("UserDomain: expiryDate null 시 갱신 불가 판정 및 만료일 단축 방지")
     void userDomain_NullAndShorteningProtection() {
         UserDomain nullExpiry = UserDomain.builder()
                 .id(1L).label("nulltest").zone("nulldns.top").expiryDate(null).status(Status.ACTIVE).build();
         assertThat(nullExpiry.isRenewable()).isFalse();
-        nullExpiry.renewDate(LocalDate.now().plusYears(1));
-        assertThat(nullExpiry.getExpiryDate()).isNull();
 
         LocalDate currentExpiry = LocalDate.now().plusDays(15);
         UserDomain domain = UserDomain.builder()
                 .id(2L).label("shorttest").zone("nulldns.top").expiryDate(currentExpiry).status(Status.ACTIVE).build();
-        domain.renewDate(null);
-        assertThat(domain.getExpiryDate()).isEqualTo(currentExpiry);
-
         domain.renewDate(currentExpiry.minusDays(5));
         assertThat(domain.getExpiryDate()).isEqualTo(currentExpiry);
     }

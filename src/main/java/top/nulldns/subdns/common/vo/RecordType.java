@@ -3,20 +3,10 @@ package top.nulldns.subdns.common.vo;
 import java.util.Locale;
 
 public enum RecordType {
-    A("IPv4 주소"),
-    AAAA("IPv6 주소"),
-    CNAME("별칭"),
-    TXT("텍스트");
-
-    private final String description;
-
-    RecordType(String description) {
-        this.description = description;
-    }
-
-    public String description() {
-        return description;
-    }
+    A,
+    AAAA,
+    CNAME,
+    TXT;
 
     public static RecordType of(String value) {
         if (value == null) {
@@ -33,10 +23,6 @@ public enum RecordType {
             case "TXT" -> TXT;
             default -> throw new IllegalArgumentException("지원하지 않는 레코드 타입입니다: " + value);
         };
-    }
-
-    public boolean isCname() {
-        return this == CNAME;
     }
 
     public String value() {

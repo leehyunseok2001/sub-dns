@@ -22,8 +22,4 @@ public class StatusRegistryService {
     public String getStatus(String variable) {
         return this.redisTemplate.opsForValue().get(LOCK_KEY_PREFIX + variable);
     }
-
-    public void increment(String variable) {
-        this.redisTemplate.opsForValue().increment(LOCK_KEY_PREFIX + variable);
-    }
 }

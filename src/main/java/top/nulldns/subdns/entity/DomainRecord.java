@@ -67,10 +67,6 @@ public class DomainRecord extends BaseUpdatedDateEntity {
         this.content = content;
     }
 
-    public void updateTtl(Integer ttl) {
-        this.ttl = ttl;
-    }
-
     public void changeStatus(Status status) {
         this.status = status;
     }

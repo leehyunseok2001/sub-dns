@@ -50,9 +50,7 @@ public class SubDNSScheduler {
         } catch (Exception e) {
             log.error("만료 도메인 제거 에러: {}", e.toString());
         } finally {
-            if (value != null) {
-                lockService.unlock(lockKey, value);
-            }
+            lockService.unlock(lockKey, value);
         }
     }
 
@@ -104,9 +102,7 @@ public class SubDNSScheduler {
                 log.error("PENDING 스케줄러 STATUS_IDX 갱신 실패: {}", e.toString());
             }
 
-            if (lockValue != null) {
-                lockService.unlock(lockKey, lockValue);
-            }
+            lockService.unlock(lockKey, lockValue);
         }
     }
 

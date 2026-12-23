@@ -13,10 +13,8 @@ import top.nulldns.subdns.entity.User;
 import top.nulldns.subdns.entity.UserDomain;
 import top.nulldns.subdns.repository.DomainRecordRepository;
 
-import java.util.EnumSet;
 import java.util.List;
 import java.util.Optional;
-import java.util.Set;
 
 @Service
 @RequiredArgsConstructor
@@ -26,14 +24,11 @@ public class DomainRecordService {
     private final DomainRecordRepository domainRecordRepository;
 
     public DomainRecord createRecord(UserDomain userDomain, RecordType recordType, String content, Integer ttl, Status status) {
-        if (recordType == null) {
-            throw new IllegalArgumentException("레코드 타입은 필수입니다.");
-        }
         DomainRecord record = DomainRecord.builder()
                 .userDomain(userDomain)
                 .recordType(recordType)
                 .content(content)
-                .ttl(ttl != null ? ttl : 3600)
+                .ttl(ttl)
                 .status(status)
                 .build();
         DomainRecord saved = domainRecordRepository.save(record);
@@ -68,15 +63,7 @@ public class DomainRecordService {
         domainRecordRepository.saveAll(records);
     }
 
-    public void deleteRecord(DomainRecord record) {
-        detachFromInitializedParent(record);
-        domainRecordRepository.delete(record);
-    }
-
     public void deleteRecords(List<DomainRecord> records) {
-        if (records.isEmpty()) {
-            return;
-        }
         for (DomainRecord record : records) {
             detachFromInitializedParent(record);
         }
@@ -91,16 +78,10 @@ public class DomainRecordService {
     }
 
     public Optional<DomainRecord> getRecord(UserDomain userDomain, RecordType recordType) {
-        if (recordType == null) {
-            throw new IllegalArgumentException("레코드 타입은 필수입니다.");
-        }
         return domainRecordRepository.findByUserDomainAndRecordType(userDomain, recordType);
     }
 
     public Optional<DomainRecord> getRecord(User user, FullDomain fullDomain, RecordType recordType) {
-        if (recordType == null) {
-            throw new IllegalArgumentException("레코드 타입은 필수입니다.");
-        }
         return domainRecordRepository.findByUserAndLabelAndZoneAndRecordType(
                 user, fullDomain.labelValue(), fullDomain.zoneValue(), recordType
         );
@@ -128,20 +109,6 @@ public class DomainRecordService {
 
     public List<DomainRecord> getRecordsByStatus(Status status) {
         return domainRecordRepository.findByStatus(status);
-    }
-
-    public Set<RecordType> getRecordTypes(FullDomain fullDomain) {
-        List<DomainRecord> records = domainRecordRepository
-                .findByUserDomain_LabelAndUserDomain_ZoneAndStatusNot(
-                        fullDomain.labelValue(), fullDomain.zoneValue(), Status.DELETE_PENDING
-                );
-        Set<RecordType> types = EnumSet.noneOf(RecordType.class);
-        for (DomainRecord record : records) {
-            if (record.getRecordType() != null) {
-                types.add(record.getRecordType());
-            }
-        }
-        return types;
     }
 
     public List<SubDomainDto> getRecordDTOs(FullDomain fullDomain) {

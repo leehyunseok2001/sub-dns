@@ -179,26 +179,21 @@ class DomainVoTest {
     class IntegrationHelpersTest {
 
         @Test
-        @DisplayName("UserDomain은 대소문자·공백이 섞여 있어도 정규화된 VO로 변환한다")
+        @DisplayName("UserDomain은 대소문자·공백이 섞여 있어도 정규화된 FullDomain VO로 변환한다")
         void userDomain_ToVoMethods_ReturnNormalizedVo() {
             UserDomain entity = UserDomain.builder()
                     .label("  MyHost ")
                     .zone(" NullDNS.Top. ")
                     .build();
 
-            assertThat(entity.toDomainLabel()).isEqualTo(DomainLabel.of("myhost"));
-            assertThat(entity.toDomainZone()).isEqualTo(DomainZone.of("nulldns.top"));
             assertThat(entity.toFullDomain()).isEqualTo(FullDomain.of("myhost", "nulldns.top"));
         }
 
         @Test
-        @DisplayName("LockService.domainLockKey는 pdns:{fullDomain}을 반환하고 null이면 예외를 던진다")
-        void lockService_DomainLockKey_FormatsAndValidatesNull() {
+        @DisplayName("LockService.domainLockKey는 pdns:{fullDomain}을 반환한다")
+        void lockService_DomainLockKey_FormatsKey() {
             FullDomain domain = FullDomain.of("Sub", "NullDNS.Top");
             assertThat(LockService.domainLockKey(domain)).isEqualTo("pdns:sub.nulldns.top");
-
-            assertThatThrownBy(() -> LockService.domainLockKey(null))
-                    .isInstanceOf(IllegalArgumentException.class);
         }
     }
 
@@ -220,16 +215,6 @@ class DomainVoTest {
             assertThat(RecordType.CNAME.value()).isEqualTo("CNAME");
             assertThat(RecordType.TXT.value()).isEqualTo("TXT");
             assertThat(RecordType.CNAME.toString()).isEqualTo("CNAME");
-
-            assertThat(RecordType.CNAME.isCname()).isTrue();
-            assertThat(RecordType.A.isCname()).isFalse();
-            assertThat(RecordType.AAAA.isCname()).isFalse();
-            assertThat(RecordType.TXT.isCname()).isFalse();
-
-            assertThat(RecordType.A.description()).isEqualTo("IPv4 주소");
-            assertThat(RecordType.AAAA.description()).isEqualTo("IPv6 주소");
-            assertThat(RecordType.CNAME.description()).isEqualTo("별칭");
-            assertThat(RecordType.TXT.description()).isEqualTo("텍스트");
         }
 
         @ParameterizedTest

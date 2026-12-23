@@ -20,8 +20,6 @@ import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import org.hibernate.Hibernate;
-import top.nulldns.subdns.common.vo.DomainLabel;
-import top.nulldns.subdns.common.vo.DomainZone;
 import top.nulldns.subdns.common.vo.FullDomain;
 import top.nulldns.subdns.config.finalconfig.Status;
 import top.nulldns.subdns.entity.base.BaseCreatedDateEntity;
@@ -76,20 +74,8 @@ public class UserDomain extends BaseCreatedDateEntity {
         return toFullDomain().value();
     }
 
-    public DomainLabel toDomainLabel() {
-        return DomainLabel.of(this.label);
-    }
-
-    public DomainZone toDomainZone() {
-        return DomainZone.of(this.zone);
-    }
-
     public FullDomain toFullDomain() {
         return FullDomain.of(this.label, this.zone);
-    }
-
-    public Long getUserId() {
-        return this.user.getId();
     }
 
     public boolean isRenewable() {
@@ -101,9 +87,6 @@ public class UserDomain extends BaseCreatedDateEntity {
     }
 
     public void renewDate(LocalDate maximumExpiryDate) {
-        if (maximumExpiryDate == null || !isRenewable()) {
-            return;
-        }
         LocalDate plus6Month = this.expiryDate.plusMonths(6);
         LocalDate nextExpiry = plus6Month.isBefore(maximumExpiryDate) ? plus6Month : maximumExpiryDate;
         if (nextExpiry.isAfter(this.expiryDate)) {

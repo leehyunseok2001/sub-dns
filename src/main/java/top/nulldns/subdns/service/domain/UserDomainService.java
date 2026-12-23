@@ -110,10 +110,9 @@ public class UserDomainService {
         return userDomainRepository.findByZone(zone.value());
     }
 
-    public List<UserDomain> getExpiredDomains(LocalDate date, Long lastId, int limit) {
-        long cursor = (lastId == null) ? 0L : lastId;
+    public List<UserDomain> getExpiredDomains(LocalDate date, long lastId, int limit) {
         return userDomainRepository.findByExpiryDateBeforeAndIdGreaterThanOrderByIdAsc(
-                date, cursor, PageRequest.of(0, limit)
+                date, lastId, PageRequest.of(0, limit)
         );
     }
 
@@ -140,9 +139,6 @@ public class UserDomainService {
     }
 
     public void updateExpiryDate(Long domainId, LocalDate newExpiryDate) {
-        if (newExpiryDate == null) {
-            throw new IllegalArgumentException("만료일은 필수입니다.");
-        }
         UserDomain domain = userDomainRepository.findById(domainId)
                 .orElseThrow(() -> new NoSuchElementException("존재하지 않는 도메인입니다."));
         domain.updateExpiryDate(newExpiryDate);

@@ -20,20 +20,13 @@ public class LockService {
     private static final Duration DEFAULT_TTL = Duration.ofSeconds(60);
 
     public static String domainLockKey(FullDomain domain) {
-        if (domain == null) {
-            throw new IllegalArgumentException("도메인 정보가 비어있습니다.");
-        }
         return DOMAIN_LOCK_KEY_PREFIX + domain.value();
     }
 
     public String lock(String key) {
-        return lock(key, DEFAULT_TTL);
-    }
-
-    public String lock(String key, Duration ttl) {
         String value = UUID.randomUUID().toString();
 
-        Boolean locked = redisTemplate.opsForValue().setIfAbsent(LOCK_KEY_PREFIX + key, value, ttl);
+        Boolean locked = redisTemplate.opsForValue().setIfAbsent(LOCK_KEY_PREFIX + key, value, DEFAULT_TTL);
 
         if (!Boolean.TRUE.equals(locked)) {
             throw new ConcurrencyFailureException("해당 LOCK은 이미 작업중 ...");

@@ -138,7 +138,6 @@ class UserDomainRepositoryTest {
 
         // when & then
         assertThat(domain.isRenewable()).isTrue();
-        assertThat(domain.getUserId()).isEqualTo(testUser1.getId());
         assertThat(domain.getFullDomain()).isEqualTo("methodtest.nulldns.top");
 
         // 갱신 테스트

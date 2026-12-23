@@ -127,7 +127,7 @@ class DomainRecordRepositoryTest {
     }
 
     @Test
-    @DisplayName("DomainRecord 도메인 메서드 검증: updateContent, updateTtl, changeStatus 등")
+    @DisplayName("DomainRecord 도메인 메서드 검증: updateContent, changeStatus 등")
     void domainMethods_Verification() {
         // given
         UserDomain reloadedDomain = userDomainRepository.findById(testDomain.getId()).orElseThrow();
@@ -142,9 +142,6 @@ class DomainRecordRepositoryTest {
         // when & then
         record.updateContent("newtarget.domain.com");
         assertThat(record.getContent()).isEqualTo("newtarget.domain.com");
-
-        record.updateTtl(7200);
-        assertThat(record.getTtl()).isEqualTo(7200);
 
         record.changeStatus(Status.ACTIVE);
         assertThat(record.getStatus()).isEqualTo(Status.ACTIVE);

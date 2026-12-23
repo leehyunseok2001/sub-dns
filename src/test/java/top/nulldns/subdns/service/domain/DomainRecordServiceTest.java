@@ -18,14 +18,10 @@ import top.nulldns.subdns.repository.DomainRecordRepository;
 
 import java.util.List;
 import java.util.Optional;
-import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.BDDMockito.given;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 @ExtendWith(MockitoExtension.class)
@@ -139,19 +135,6 @@ class DomainRecordServiceTest {
         // then
         assertThat(records.get(0).getStatus()).isEqualTo(Status.DELETE_PENDING);
         verify(domainRecordRepository).saveAll(records);
-    }
-
-    @Test
-    @DisplayName("deleteRecord: 레코드를 단건 삭제한다")
-    void deleteRecord_DeletesRecord() {
-        // given
-        DomainRecord record = DomainRecord.builder().id(1L).build();
-
-        // when
-        domainRecordService.deleteRecord(record);
-
-        // then
-        verify(domainRecordRepository).delete(record);
     }
 
     @Test
@@ -293,45 +276,6 @@ class DomainRecordServiceTest {
     }
 
     @Test
-    @DisplayName("getRecordTypes: 도메인에 등록된 recordType Set을 반환한다")
-    void getRecordTypes_ReturnsSetOfTypes() {
-        // given
-        List<DomainRecord> list = List.of(
-                DomainRecord.builder().id(1L).recordType(RecordType.A).build(),
-                DomainRecord.builder().id(2L).recordType(RecordType.TXT).build(),
-                DomainRecord.builder().id(3L).recordType(RecordType.A).build()
-        );
-        given(domainRecordRepository.findByUserDomain_LabelAndUserDomain_ZoneAndStatusNot("sub", "nulldns.top", Status.DELETE_PENDING))
-                .willReturn(list);
-
-        // when
-        Set<RecordType> types = domainRecordService.getRecordTypes(FullDomain.of("sub", "nulldns.top"));
-
-        // then
-        assertThat(types).containsExactlyInAnyOrder(RecordType.A, RecordType.TXT);
-        verify(domainRecordRepository).findByUserDomain_LabelAndUserDomain_ZoneAndStatusNot("sub", "nulldns.top", Status.DELETE_PENDING);
-    }
-
-    @Test
-    @DisplayName("createRecord 및 getRecord: recordType이 null이면 IllegalArgumentException을 던지고 리포지토리를 호출하지 않는다")
-    void nullRecordType_ThrowsIllegalArgumentException() {
-        User user = User.builder().id(1L).build();
-        UserDomain userDomain = UserDomain.builder().id(1L).build();
-        FullDomain fullDomain = FullDomain.of("sub", "nulldns.top");
-
-        assertThatThrownBy(() -> domainRecordService.createRecord(userDomain, null, "1.2.3.4", 3600, Status.ADD_PENDING))
-                .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> domainRecordService.getRecord(userDomain, null))
-                .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> domainRecordService.getRecord(user, fullDomain, null))
-                .isInstanceOf(IllegalArgumentException.class);
-
-        verify(domainRecordRepository, never()).save(any());
-        verify(domainRecordRepository, never()).findByUserDomainAndRecordType(any(), any());
-        verify(domainRecordRepository, never()).findByUserAndLabelAndZoneAndRecordType(any(), any(), any(), any());
-    }
-
-    @Test
     @DisplayName("getRecordDTOs: label과 zone의 레코드들을 SubDomainDto 목록으로 변환하여 반환한다")
     void getRecordDTOs_ReturnsDtoList() {
         // given
@@ -381,24 +325,8 @@ class DomainRecordServiceTest {
     }
 
     @Test
-    @DisplayName("BUG-S1-02: deleteRecord 시 초기화된 부모 UserDomain 컬렉션에서도 레코드를 제거한다")
-    void deleteRecord_DetachesFromInitializedParent() {
-        // given
-        UserDomain userDomain = UserDomain.builder().id(1L).label("sub").zone("nulldns.top").build();
-        DomainRecord record = DomainRecord.builder().id(10L).recordType(RecordType.A).content("1.2.3.4").build();
-        userDomain.addRecord(record);
-
-        // when
-        domainRecordService.deleteRecord(record);
-
-        // then
-        assertThat(userDomain.getRecords()).isEmpty();
-        verify(domainRecordRepository).delete(record);
-    }
-
-    @Test
-    @DisplayName("BUG-S1-02: deleteRecords 시 초기화된 부모 컬렉션에서 제거하고 빈 리스트는 건너뛴다")
-    void deleteRecords_DetachesFromInitializedParentAndSkipsEmpty() {
+    @DisplayName("BUG-S1-02: deleteRecords 시 초기화된 부모 컬렉션에서도 레코드를 제거한다")
+    void deleteRecords_DetachesFromInitializedParent() {
         // given
         UserDomain userDomain = UserDomain.builder().id(1L).label("sub").zone("nulldns.top").build();
         DomainRecord r1 = DomainRecord.builder().id(10L).recordType(RecordType.A).content("1.2.3.4").build();
@@ -407,9 +335,6 @@ class DomainRecordServiceTest {
         userDomain.addRecord(r2);
 
         // when
-        domainRecordService.deleteRecords(List.of());
-        verify(domainRecordRepository, never()).deleteAll(anyList());
-
         domainRecordService.deleteRecords(List.of(r1, r2));
 
         // then
