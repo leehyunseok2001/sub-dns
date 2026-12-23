@@ -8,6 +8,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.ConcurrencyFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpSession;
@@ -478,5 +479,106 @@ class PDNSRestControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    @DisplayName("updateRecord: 분산 락 경합(ConcurrencyFailureException) 시 409 Conflict 반환")
+    void updateRecord_ConcurrencyFailure_ReturnsConflict() throws Exception {
+        MockHttpSession session = createLoggedInSession(1L);
+        User user = User.builder().id(1L).build();
+        given(userService.getUserById(1L)).willReturn(user);
+        willThrow(new ConcurrencyFailureException("lock"))
+                .given(userDomainService).renewDate(user, FullDomain.of("test", "nulldns.top"));
+
+        mockMvc.perform(patch("/api/update-record/test/nulldns.top").session(session))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
+    @DisplayName("updateRecord: 삭제된 유저이면 세션 무효화 후 401 반환")
+    void updateRecord_DeletedUser_InvalidatesSessionAndReturnsUnauthorized() throws Exception {
+        MockHttpSession session = createLoggedInSession(1L);
+        given(userService.getUserById(1L)).willThrow(new NoSuchElementException("없는 계정"));
+
+        mockMvc.perform(patch("/api/update-record/test/nulldns.top").session(session))
+                .andExpect(status().isUnauthorized());
+
+        assertTrue(session.isInvalid());
+    }
+
+    @Test
+    @DisplayName("deleteRecord: 분산 락 경합(ConcurrencyFailureException) 시 409 Conflict 반환")
+    void deleteRecord_ConcurrencyFailure_ReturnsConflict() throws Exception {
+        MockHttpSession session = createLoggedInSession(1L);
+        User user = User.builder().id(1L).build();
+        given(userService.getUserById(1L)).willReturn(user);
+        willThrow(new ConcurrencyFailureException("lock"))
+                .given(pdnsService).deleteSubRecord(user, FullDomain.of("test", "nulldns.top"));
+
+        mockMvc.perform(delete("/api/delete-record/test/nulldns.top").session(session))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
+    @DisplayName("deleteRecord: 삭제된 유저이면 세션 무효화 후 401 반환")
+    void deleteRecord_DeletedUser_InvalidatesSessionAndReturnsUnauthorized() throws Exception {
+        MockHttpSession session = createLoggedInSession(1L);
+        given(userService.getUserById(1L)).willThrow(new NoSuchElementException("없는 계정"));
+
+        mockMvc.perform(delete("/api/delete-record/test/nulldns.top").session(session))
+                .andExpect(status().isUnauthorized());
+
+        assertTrue(session.isInvalid());
+    }
+
+    @Test
+    @DisplayName("addRecord: 분산 락 경합(ConcurrencyFailureException) 시 409 Conflict 반환")
+    void addRecord_ConcurrencyFailure_ReturnsConflict() throws Exception {
+        MockHttpSession session = createLoggedInSession(1L);
+        PDNSDto.AddRecordRequest request = new PDNSDto.AddRecordRequest();
+        request.setSubDomain("myhost");
+        request.setZone("nulldns.top");
+        request.setType("A");
+        request.setContent("1.1.1.1");
+
+        willThrow(new ConcurrencyFailureException("lock"))
+                .given(pdnsService).addRecord(FullDomain.of("myhost", "nulldns.top"), RecordType.A, "1.1.1.1", 1L);
+
+        mockMvc.perform(post("/api/add-record")
+                        .session(session)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
+    @DisplayName("myDomains: DELETE_PENDING 도메인은 제외하고 반환한다")
+    void myDomains_FiltersDeletePendingDomains() throws Exception {
+        MockHttpSession session = createLoggedInSession(1L);
+        LocalDate expiry = LocalDate.of(2026, 12, 31);
+        List<UserDomain> domains = List.of(
+                UserDomain.builder().id(1L).label("active1").zone("nulldns.top").expiryDate(expiry).status(Status.ACTIVE).build(),
+                UserDomain.builder().id(2L).label("deleting1").zone("nulldns.top").expiryDate(expiry).status(Status.DELETE_PENDING).build()
+        );
+        given(userDomainService.getUserDomains(1L)).willReturn(domains);
+
+        mockMvc.perform(get("/api/my-domains").session(session))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].subDomain").value("active1"));
+    }
+
+    @Test
+    @DisplayName("myDomains: 모든 보유 도메인이 DELETE_PENDING이면 404 반환")
+    void myDomains_AllDeletePending_ReturnsNotFound() throws Exception {
+        MockHttpSession session = createLoggedInSession(1L);
+        LocalDate expiry = LocalDate.of(2026, 12, 31);
+        List<UserDomain> domains = List.of(
+                UserDomain.builder().id(2L).label("deleting1").zone("nulldns.top").expiryDate(expiry).status(Status.DELETE_PENDING).build()
+        );
+        given(userDomainService.getUserDomains(1L)).willReturn(domains);
+
+        mockMvc.perform(get("/api/my-domains").session(session))
+                .andExpect(status().isNotFound());
     }
 }

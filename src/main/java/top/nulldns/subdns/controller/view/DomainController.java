@@ -2,15 +2,24 @@ package top.nulldns.subdns.controller.view;
 
 import jakarta.servlet.http.HttpSession;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import top.nulldns.subdns.common.vo.FullDomain;
 import top.nulldns.subdns.common.vo.RecordType;
+import top.nulldns.subdns.config.finalconfig.Status;
 import top.nulldns.subdns.entity.User;
+import top.nulldns.subdns.entity.UserDomain;
+import top.nulldns.subdns.service.domain.CheckAdminService;
 import top.nulldns.subdns.service.domain.UserDomainService;
 import top.nulldns.subdns.service.domain.UserService;
+import top.nulldns.subdns.service.facade.PDNSService;
+import top.nulldns.subdns.util.PDNSRecordValidator;
+
+import java.util.NoSuchElementException;
+import java.util.Optional;
 
 @Controller
 @RequiredArgsConstructor
@@ -18,6 +27,8 @@ public class DomainController {
 
     private final UserService userService;
     private final UserDomainService userDomainService;
+    private final PDNSService pdnsService;
+    private final CheckAdminService checkAdminService;
 
     @GetMapping("/domains")
     public String domains() {
@@ -30,38 +41,46 @@ public class DomainController {
                                HttpSession session,
                                Model model) {
 
-        boolean isNew = true;
-
-        // 도메인 상세 조회 시 권한 체크
-        if (subDomain != null && zone != null) {
-            Long userId = (Long) session.getAttribute("userId");
-            if (userId == null) {
-                return "redirect:/login";
-            }
-
-            FullDomain fullDomain;
-            try {
-                fullDomain = FullDomain.of(subDomain, zone);
-            } catch (IllegalArgumentException e) {
-                return "redirect:/domains";
-            }
-
-            User user = userService.getUserById(userId);
-
-            boolean isOwner = userDomainService.isOwnerOfDomain(user, fullDomain);
-            boolean canAdd = userDomainService.canAddSubDomain(fullDomain);
-
-            if (!isOwner && !canAdd) {
-                return "redirect:/domains";
-            }
-
-            isNew = !isOwner;
-            subDomain = fullDomain.labelValue();
-            zone = fullDomain.zoneValue();
+        Long userId = (Long) session.getAttribute("userId");
+        if (userId == null) {
+            return "redirect:/login";
         }
 
-        model.addAttribute("subDomain", subDomain);
-        model.addAttribute("zone", zone);
+        FullDomain fullDomain;
+        try {
+            fullDomain = FullDomain.of(subDomain, zone);
+        } catch (IllegalArgumentException e) {
+            return "redirect:/domains";
+        }
+
+        User user;
+        try {
+            user = userService.getUserById(userId);
+        } catch (NoSuchElementException e) {
+            session.invalidate();
+            SecurityContextHolder.clearContext();
+            return "redirect:/login";
+        }
+
+        boolean isNew;
+        Optional<UserDomain> owned = userDomainService.getUserDomain(user, fullDomain);
+        if (owned.isPresent()) {
+            if (owned.get().getStatus() == Status.DELETE_PENDING) {
+                return "redirect:/domains";
+            }
+            isNew = false;
+        } else {
+            boolean isAdmin = checkAdminService.isAdmin(userId);
+            if (!pdnsService.isAllowZone(fullDomain.zone())
+                    || (!isAdmin && !PDNSRecordValidator.isValidLabel(fullDomain.label()))
+                    || !userDomainService.canAddSubDomain(fullDomain)) {
+                return "redirect:/domains";
+            }
+            isNew = true;
+        }
+
+        model.addAttribute("subDomain", fullDomain.labelValue());
+        model.addAttribute("zone", fullDomain.zoneValue());
         model.addAttribute("isNew", isNew);
         model.addAttribute("recordTypes", RecordType.values());
         return "domainDetail";

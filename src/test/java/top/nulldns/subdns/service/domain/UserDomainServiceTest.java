@@ -21,6 +21,7 @@ import top.nulldns.subdns.entity.User;
 import top.nulldns.subdns.entity.UserDomain;
 import top.nulldns.subdns.repository.UserDomainRepository;
 import top.nulldns.subdns.service.facade.ExpirationDomainDateService;
+import top.nulldns.subdns.service.infra.LockService;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -41,6 +42,9 @@ class UserDomainServiceTest {
 
     @Mock
     private ExpirationDomainDateService expirationDomainDateService;
+
+    @Mock
+    private LockService lockService;
 
     @InjectMocks
     private UserDomainService userDomainService;
@@ -63,6 +67,7 @@ class UserDomainServiceTest {
                 .build();
 
         LocalDate maxDate = now.plusYears(1);
+        given(lockService.lock("pdns:test.nulldns.top")).willReturn("lock-token");
         given(userDomainRepository.findByUserAndLabelAndZone(user, "test", "nulldns.top"))
                 .willReturn(Optional.of(userDomain));
         given(expirationDomainDateService.getDomainExpiryDate(DomainZone.of("nulldns.top")))
@@ -74,6 +79,7 @@ class UserDomainServiceTest {
         // then
         assertThat(userDomain.getExpiryDate()).isEqualTo(currentExpiry.plusMonths(6));
         verify(userDomainRepository).save(userDomain);
+        verify(lockService).unlock("pdns:test.nulldns.top", "lock-token");
     }
 
     @Test
@@ -81,6 +87,7 @@ class UserDomainServiceTest {
     void renewDate_NotOwnerOrNotFound_ThrowsForbidden() {
         // given
         User user = User.builder().id(1L).build();
+        given(lockService.lock("pdns:test.nulldns.top")).willReturn("lock-token");
         given(userDomainRepository.findByUserAndLabelAndZone(user, "test", "nulldns.top"))
                 .willReturn(Optional.empty());
 
@@ -90,6 +97,7 @@ class UserDomainServiceTest {
                 .matches(e -> ((ResponseStatusException) e).getStatusCode() == HttpStatus.FORBIDDEN)
                 .hasMessageContaining("도메인 소유자가 아닙니다.");
         verify(userDomainRepository, never()).save(any());
+        verify(lockService).unlock("pdns:test.nulldns.top", "lock-token");
     }
 
     @Test
@@ -109,6 +117,7 @@ class UserDomainServiceTest {
                 .status(Status.ACTIVE)
                 .build();
 
+        given(lockService.lock("pdns:test.nulldns.top")).willReturn("lock-token");
         given(userDomainRepository.findByUserAndLabelAndZone(user, "test", "nulldns.top"))
                 .willReturn(Optional.of(userDomain));
 
@@ -118,6 +127,7 @@ class UserDomainServiceTest {
                 .matches(e -> ((ResponseStatusException) e).getStatusCode() == HttpStatus.BAD_REQUEST)
                 .hasMessageContaining("갱신 가능 날짜가 아직 도래하지 않았습니다.");
         verify(userDomainRepository, never()).save(any());
+        verify(lockService).unlock("pdns:test.nulldns.top", "lock-token");
     }
 
     @Test
@@ -479,5 +489,50 @@ class UserDomainServiceTest {
                 .matches(e -> ((ResponseStatusException) e).getStatusCode() == HttpStatus.FORBIDDEN);
 
         verify(userDomainRepository, never()).findByUserAndLabelAndZone(any(), any(), any());
+        verify(lockService, never()).lock(any());
+    }
+
+    @Test
+    @DisplayName("renewDate: ACTIVE가 아닌 상태(DELETE_PENDING/ADD_PENDING) 도메인 갱신 시 CONFLICT 예외 발생 후 락 해제")
+    void renewDate_NonActiveDomainStatus_ThrowsConflictAndUnlocks() {
+        User user = User.builder().id(1L).build();
+        UserDomain deletingDomain = UserDomain.builder()
+                .id(10L)
+                .user(user)
+                .label("test")
+                .zone("nulldns.top")
+                .expiryDate(LocalDate.now().plusDays(10))
+                .status(Status.DELETE_PENDING)
+                .build();
+
+        given(lockService.lock("pdns:test.nulldns.top")).willReturn("lock-token");
+        given(userDomainRepository.findByUserAndLabelAndZone(user, "test", "nulldns.top"))
+                .willReturn(Optional.of(deletingDomain));
+
+        assertThatThrownBy(() -> userDomainService.renewDate(user, FullDomain.of("test", "nulldns.top")))
+                .isInstanceOf(ResponseStatusException.class)
+                .matches(e -> ((ResponseStatusException) e).getStatusCode() == HttpStatus.CONFLICT);
+
+        verify(userDomainRepository, never()).save(any());
+        verify(lockService).unlock("pdns:test.nulldns.top", "lock-token");
+    }
+
+    @Test
+    @DisplayName("UserDomain: expiryDate/maximumExpiryDate null 방어 및 만료일 단축 방지")
+    void userDomain_NullAndShorteningProtection() {
+        UserDomain nullExpiry = UserDomain.builder()
+                .id(1L).label("nulltest").zone("nulldns.top").expiryDate(null).status(Status.ACTIVE).build();
+        assertThat(nullExpiry.isRenewable()).isFalse();
+        nullExpiry.renewDate(LocalDate.now().plusYears(1));
+        assertThat(nullExpiry.getExpiryDate()).isNull();
+
+        LocalDate currentExpiry = LocalDate.now().plusDays(15);
+        UserDomain domain = UserDomain.builder()
+                .id(2L).label("shorttest").zone("nulldns.top").expiryDate(currentExpiry).status(Status.ACTIVE).build();
+        domain.renewDate(null);
+        assertThat(domain.getExpiryDate()).isEqualTo(currentExpiry);
+
+        domain.renewDate(currentExpiry.minusDays(5));
+        assertThat(domain.getExpiryDate()).isEqualTo(currentExpiry);
     }
 }

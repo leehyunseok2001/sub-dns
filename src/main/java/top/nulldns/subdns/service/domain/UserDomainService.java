@@ -16,6 +16,7 @@ import top.nulldns.subdns.entity.User;
 import top.nulldns.subdns.entity.UserDomain;
 import top.nulldns.subdns.repository.UserDomainRepository;
 import top.nulldns.subdns.service.facade.ExpirationDomainDateService;
+import top.nulldns.subdns.service.infra.LockService;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -28,22 +29,37 @@ public class UserDomainService {
 
     private final UserDomainRepository userDomainRepository;
     private final ExpirationDomainDateService expirationDomainDateService;
+    private final LockService lockService;
 
     public void renewDate(User user, FullDomain fullDomain) {
         if (user.getStatus() != UserStatus.ACTIVE) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "활성 상태의 사용자만 도메인을 갱신할 수 있습니다.");
         }
 
-        UserDomain userDomain = userDomainRepository.findByUserAndLabelAndZone(user, fullDomain.labelValue(), fullDomain.zoneValue())
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN, "도메인 소유자가 아닙니다."));
+        String lockKey = LockService.domainLockKey(fullDomain);
+        String lockToken = lockService.lock(lockKey);
+        try {
+            UserDomain userDomain = userDomainRepository.findByUserAndLabelAndZone(user, fullDomain.labelValue(), fullDomain.zoneValue())
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN, "도메인 소유자가 아닙니다."));
 
-        if (!userDomain.isRenewable()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "도메인을 갱신할 수 없습니다. 갱신 가능 날짜가 아직 도래하지 않았습니다.");
+            if (userDomain.getStatus() != Status.ACTIVE) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "활성 상태의 도메인만 갱신할 수 있습니다.");
+            }
+
+            if (!userDomain.isRenewable()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "도메인을 갱신할 수 없습니다. 갱신 가능 날짜가 아직 도래하지 않았습니다.");
+            }
+
+            LocalDate maximumExpiryDate = expirationDomainDateService.getDomainExpiryDate(fullDomain.zone());
+            userDomain.renewDate(maximumExpiryDate);
+            userDomainRepository.save(userDomain);
+        } finally {
+            try {
+                lockService.unlock(lockKey, lockToken);
+            } catch (Exception e) {
+                log.error("도메인 갱신 락 해제 실패 ({}): {}", fullDomain, e.toString());
+            }
         }
-
-        LocalDate maximumExpiryDate = expirationDomainDateService.getDomainExpiryDate(fullDomain.zone());
-        userDomain.renewDate(maximumExpiryDate);
-        userDomainRepository.save(userDomain);
     }
 
     public UserDomain createUserDomain(User user, FullDomain fullDomain, LocalDate expiryDate, Status status) {

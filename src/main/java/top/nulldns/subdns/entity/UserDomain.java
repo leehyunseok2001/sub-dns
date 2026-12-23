@@ -93,16 +93,22 @@ public class UserDomain extends BaseCreatedDateEntity {
     }
 
     public boolean isRenewable() {
+        if (this.expiryDate == null) {
+            return false;
+        }
         LocalDate oneMonthBeforeExpiry = this.expiryDate.minusMonths(1);
         return LocalDate.now().isAfter(oneMonthBeforeExpiry);
     }
 
     public void renewDate(LocalDate maximumExpiryDate) {
-        if (!isRenewable()) {
+        if (maximumExpiryDate == null || !isRenewable()) {
             return;
         }
         LocalDate plus6Month = this.expiryDate.plusMonths(6);
-        this.expiryDate = plus6Month.isBefore(maximumExpiryDate) ? plus6Month : maximumExpiryDate;
+        LocalDate nextExpiry = plus6Month.isBefore(maximumExpiryDate) ? plus6Month : maximumExpiryDate;
+        if (nextExpiry.isAfter(this.expiryDate)) {
+            this.expiryDate = nextExpiry;
+        }
     }
 
     public void changeStatus(Status status) {
