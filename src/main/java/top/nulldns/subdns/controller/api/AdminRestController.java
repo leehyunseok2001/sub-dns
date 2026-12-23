@@ -15,8 +15,11 @@ import org.springframework.web.bind.annotation.RestController;
 import top.nulldns.subdns.common.vo.DomainZone;
 import top.nulldns.subdns.service.facade.AdminService;
 
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.util.List;
 import java.util.Map;
+import java.util.NoSuchElementException;
 import java.util.Set;
 
 import top.nulldns.subdns.dto.AdminDomainDto;
@@ -42,6 +45,30 @@ public class AdminRestController {
         return ResponseEntity.badRequest().body(Map.of("message", message));
     }
 
+    // 날짜 파싱 실패 시 400 응답 반환
+    @ExceptionHandler(DateTimeParseException.class)
+    public ResponseEntity<Map<String, String>> handleDateTimeParse(DateTimeParseException e) {
+        return ResponseEntity.badRequest().body(Map.of("message", "날짜 형식이 올바르지 않습니다 (YYYY-MM-DD)."));
+    }
+
+    // 미존재 리소스 조회/수정 시 404 응답 반환
+    @ExceptionHandler(NoSuchElementException.class)
+    public ResponseEntity<Map<String, String>> handleNoSuchElement(NoSuchElementException e) {
+        String message = (e.getMessage() != null && !e.getMessage().isBlank())
+                ? e.getMessage()
+                : "요청한 대상을 찾을 수 없습니다.";
+        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("message", message));
+    }
+
+    // 상태 충돌(정지 불가·한도 초과 등) 시 409 응답 반환
+    @ExceptionHandler(IllegalStateException.class)
+    public ResponseEntity<Map<String, String>> handleIllegalState(IllegalStateException e) {
+        String message = (e.getMessage() != null && !e.getMessage().isBlank())
+                ? e.getMessage()
+                : "현재 상태에서는 요청을 처리할 수 없습니다.";
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("message", message));
+    }
+
     @GetMapping("/stats")
     public ResponseEntity<Map<String, Object>> getStats() {
         return ResponseEntity.ok(adminService.getStatistics());
@@ -64,9 +91,9 @@ public class AdminRestController {
         return ResponseEntity.ok().build();
     }
 
-    @PostMapping("/users/{userId}/maxRecords")
-    public ResponseEntity<Void> updateMaxRecords(@PathVariable Long userId, @RequestParam int maxRecords) {
-        adminService.updateUserMaxDomains(userId, maxRecords);
+    @PostMapping("/users/{userId}/maxDomains")
+    public ResponseEntity<Void> updateMaxDomains(@PathVariable Long userId, @RequestParam int maxDomains) {
+        adminService.updateUserMaxDomains(userId, maxDomains);
         return ResponseEntity.ok().build();
     }
 
@@ -80,7 +107,7 @@ public class AdminRestController {
 
     @PostMapping("/domains/{domainId}/expiry")
     public ResponseEntity<Void> updateExpiry(@PathVariable Long domainId, @RequestParam String expiryDate) {
-        adminService.updateExpiryDate(domainId, java.time.LocalDate.parse(expiryDate));
+        adminService.updateExpiryDate(domainId, LocalDate.parse(expiryDate));
         return ResponseEntity.ok().build();
     }
 

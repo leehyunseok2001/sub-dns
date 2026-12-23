@@ -23,7 +23,6 @@ import top.nulldns.subdns.entity.DomainRecord;
 import top.nulldns.subdns.entity.User;
 import top.nulldns.subdns.entity.UserDomain;
 import top.nulldns.subdns.repository.DomainRecordRepository;
-import top.nulldns.subdns.repository.UserDomainRepository;
 import top.nulldns.subdns.service.domain.DomainRecordService;
 import top.nulldns.subdns.service.domain.UserDomainService;
 import top.nulldns.subdns.service.domain.UserService;
@@ -33,7 +32,7 @@ import java.time.LocalDate;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
+import java.util.NoSuchElementException;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -57,8 +56,6 @@ class AdminServiceTest {
     private UserService userService;
     @Mock
     private PDNSService pdnsService;
-    @Mock
-    private UserDomainRepository userDomainRepository;
     @Mock
     private DomainRecordRepository domainRecordRepository;
     @Mock
@@ -185,23 +182,30 @@ class AdminServiceTest {
     }
 
     @Test
-    @DisplayName("getDomainsByUser: findByUserDomainIdIn 배치 조회 검증")
+    @DisplayName("getDomainsByUser: 도메인 단위 1:1 카디널리티, 배치 조회, null recordType 방어 검증")
     void getDomainsByUser_UsesBatchFetch() {
         // given
         User user = createUser(1L, "gh-100");
         UserDomain d1 = createDomain(10L, user, "web", "nulldns.top", Status.ACTIVE);
-        UserDomain d2 = createDomain(20L, user, "empty", "nulldns.top", Status.ACTIVE);
+        UserDomain d2 = createDomain(20L, user, "empty", "nulldns.top", Status.ADD_PENDING);
         DomainRecord r1 = createRecord(101L, d1, RecordType.A, "1.1.1.1", Status.ACTIVE);
-        DomainRecord r2 = createRecord(102L, d1, RecordType.AAAA, "::1", Status.ACTIVE);
+        DomainRecord r2 = createRecord(102L, d1, null, "::1", Status.ACTIVE);
 
-        when(userDomainRepository.findByUserId(1L)).thenReturn(List.of(d1, d2));
+        when(userDomainService.getUserDomains(1L)).thenReturn(List.of(d1, d2));
         when(domainRecordRepository.findByUserDomainIdIn(List.of(10L, 20L))).thenReturn(List.of(r1, r2));
 
         // when
         List<AdminDomainDto> userResult = adminService.getDomainsByUser(1L);
 
         // then
-        assertThat(userResult).hasSize(3);
+        assertThat(userResult).hasSize(2);
+        assertThat(userResult.get(0).fullDomain()).isEqualTo("web.nulldns.top");
+        assertThat(userResult.get(0).recordType()).isEqualTo("A, -");
+        assertThat(userResult.get(0).content()).isEqualTo("[A] 1.1.1.1 | [-] ::1");
+        assertThat(userResult.get(0).domainStatus()).isEqualTo(Status.ACTIVE);
+        assertThat(userResult.get(1).fullDomain()).isEqualTo("empty.nulldns.top");
+        assertThat(userResult.get(1).recordType()).isEqualTo("-");
+        assertThat(userResult.get(1).domainStatus()).isEqualTo(Status.ADD_PENDING);
         verify(domainRecordRepository).findByUserDomainIdIn(List.of(10L, 20L));
     }
 
@@ -212,7 +216,7 @@ class AdminServiceTest {
         User newOwner = createUser(2L, "gh-200");
         UserDomain domain = createDomain(10L, currentOwner, "Api", "NullDNS.Top", Status.ACTIVE);
 
-        when(userDomainRepository.findById(10L)).thenReturn(Optional.of(domain));
+        when(userDomainService.getUserDomainById(10L)).thenReturn(domain);
         when(lockService.lock("pdns:user:2")).thenReturn("user-lock-val");
         when(lockService.lock("pdns:api.nulldns.top")).thenReturn("domain-lock-val");
         when(userService.getUserById(2L)).thenReturn(newOwner);
@@ -229,11 +233,12 @@ class AdminServiceTest {
     }
 
     @Test
-    @DisplayName("transferDomainOwnership: 미존재 domainId면 락 획득 없이 종료")
-    void transferDomainOwnership_MissingDomain_SkipsWithoutLock() {
-        when(userDomainRepository.findById(999L)).thenReturn(Optional.empty());
+    @DisplayName("transferDomainOwnership: 미존재 domainId면 락 획득 없이 NoSuchElementException 발생")
+    void transferDomainOwnership_MissingDomain_ThrowsNoSuchElementWithoutLock() {
+        when(userDomainService.getUserDomainById(999L)).thenReturn(null);
 
-        adminService.transferDomainOwnership(999L, 2L);
+        assertThatThrownBy(() -> adminService.transferDomainOwnership(999L, 2L))
+                .isInstanceOf(NoSuchElementException.class);
 
         verify(lockService, never()).lock(anyString());
         verify(userService, never()).getUserById(2L);
@@ -252,7 +257,7 @@ class AdminServiceTest {
                 .build();
         UserDomain domain = createDomain(10L, currentOwner, "api", "nulldns.top", Status.ACTIVE);
 
-        when(userDomainRepository.findById(10L)).thenReturn(Optional.of(domain));
+        when(userDomainService.getUserDomainById(10L)).thenReturn(domain);
         when(lockService.lock("pdns:user:2")).thenReturn("user-lock");
         when(lockService.lock("pdns:api.nulldns.top")).thenReturn("domain-lock");
         when(userService.getUserById(2L)).thenReturn(bannedOwner);
@@ -279,7 +284,7 @@ class AdminServiceTest {
                 .build();
         UserDomain domain = createDomain(10L, currentOwner, "api", "nulldns.top", Status.ACTIVE);
 
-        when(userDomainRepository.findById(10L)).thenReturn(Optional.of(domain));
+        when(userDomainService.getUserDomainById(10L)).thenReturn(domain);
         when(lockService.lock("pdns:user:2")).thenReturn("user-lock");
         when(lockService.lock("pdns:api.nulldns.top")).thenReturn("domain-lock");
         when(userService.getUserById(2L)).thenReturn(newOwner);
@@ -300,7 +305,7 @@ class AdminServiceTest {
         User currentOwner = createUser(1L, "gh-100");
         UserDomain domain = createDomain(10L, currentOwner, "api", "nulldns.top", Status.DELETE_PENDING);
 
-        when(userDomainRepository.findById(10L)).thenReturn(Optional.of(domain));
+        when(userDomainService.getUserDomainById(10L)).thenReturn(domain);
         when(lockService.lock("pdns:user:2")).thenReturn("user-lock");
         when(lockService.lock("pdns:api.nulldns.top")).thenReturn("domain-lock");
 
@@ -326,7 +331,7 @@ class AdminServiceTest {
                 .build();
         UserDomain domain = createDomain(10L, owner, "api", "nulldns.top", Status.ACTIVE);
 
-        when(userDomainRepository.findById(10L)).thenReturn(Optional.of(domain));
+        when(userDomainService.getUserDomainById(10L)).thenReturn(domain);
         when(lockService.lock("pdns:user:1")).thenReturn("user-lock");
         when(lockService.lock("pdns:api.nulldns.top")).thenReturn("domain-lock");
         when(userService.getUserById(1L)).thenReturn(owner);
@@ -386,7 +391,7 @@ class AdminServiceTest {
         User owner = createUser(1L, "gh-100");
         UserDomain domain = createDomain(10L, owner, "Web", "NullDNS.Top", Status.ACTIVE);
 
-        when(userDomainRepository.findById(10L)).thenReturn(Optional.of(domain));
+        when(userDomainService.getUserDomainById(10L)).thenReturn(domain);
         when(lockService.lock("pdns:web.nulldns.top")).thenReturn("lock-val");
 
         adminService.deleteDomainForce(10L);
@@ -397,11 +402,12 @@ class AdminServiceTest {
     }
 
     @Test
-    @DisplayName("deleteDomainForce: 미존재 domainId면 락 획득 및 삭제 호출 없이 종료")
-    void deleteDomainForce_MissingDomain_SkipsWithoutLock() {
-        when(userDomainRepository.findById(999L)).thenReturn(Optional.empty());
+    @DisplayName("deleteDomainForce: 미존재 domainId면 락 획득 없이 NoSuchElementException 발생")
+    void deleteDomainForce_MissingDomain_ThrowsNoSuchElementWithoutLock() {
+        when(userDomainService.getUserDomainById(999L)).thenReturn(null);
 
-        adminService.deleteDomainForce(999L);
+        assertThatThrownBy(() -> adminService.deleteDomainForce(999L))
+                .isInstanceOf(NoSuchElementException.class);
 
         verify(lockService, never()).lock(anyString());
         verify(pdnsService, never()).deleteUserDomains(anyList());

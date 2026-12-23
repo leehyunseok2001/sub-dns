@@ -71,7 +71,7 @@ public class TestController {
         String[] stepNames = {
             "테스트 사용자 등록 (필수 기초 데이터)",
             "도메인 대량 등록 테스트 (최대 " + MAX_TEST_RECORDS + "개)",
-            "최대 레코드 수 초과 검증",
+            "최대 도메인 수 초과 검증",
             "도메인 삭제 기능 테스트",
             "레코드 타입 변경 및 왕복(Round-trip) 테스트",
             "스케줄러(Scheduler) 기능 통합 테스트",
@@ -194,13 +194,13 @@ public class TestController {
 
             // 3. 도메인 등록 (최대 개수 초과 시도)
             if (runAll || steps.contains(3)) {
-                appendHeader(resultBuilder, "3. 최대 레코드 수 초과 검증");
+                appendHeader(resultBuilder, "3. 최대 도메인 수 초과 검증");
                 String overflowSubDomain = "overflow-" + generateRandomString(5);
                 try {
                     pdnsService.addRecord(FullDomain.of(DomainLabel.of(overflowSubDomain), TEST_ZONE), RecordType.A, "9.9.9.9", testUserId);
                     appendResult(resultBuilder, false, "최대 개수 초과 시도 - 예상치 못한 성공 (버그 의심)");
                 } catch (IllegalStateException e) {
-                    if (e.toString().contains("최대 레코드 수 초과")) {
+                    if (e.toString().contains("최대 도메인 수 초과")) {
                         appendResult(resultBuilder, true, "최대 개수 초과 시도 - 예상대로 실패: " + e.toString());
                     } else {
                         appendResult(resultBuilder, false, "최대 개수 초과 시도 - 다른 에러 발생: " + e.toString());

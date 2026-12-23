@@ -13,6 +13,7 @@ import top.nulldns.subdns.common.vo.DomainZone;
 import top.nulldns.subdns.dto.PDNSDto;
 import top.nulldns.subdns.service.facade.AdminService;
 
+import java.util.NoSuchElementException;
 import java.util.Set;
 
 import static org.mockito.BDDMockito.given;
@@ -124,5 +125,41 @@ class AdminRestControllerTest {
                 .andExpect(jsonPath("$.message").isNotEmpty());
 
         verifyNoInteractions(adminService);
+    }
+
+    @Test
+    @DisplayName("updateMaxDomains: /admin/users/{userId}/maxDomains 정상 호출 시 200 반환")
+    void updateMaxDomains_Valid_ReturnsOk() throws Exception {
+        mockMvc.perform(post("/admin/users/1/maxDomains").param("maxDomains", "15"))
+                .andExpect(status().isOk());
+
+        verify(adminService).updateUserMaxDomains(1L, 15);
+    }
+
+    @Test
+    @DisplayName("updateExpiry: 잘못된 날짜 형식이면 400과 message JSON 반환")
+    void updateExpiry_InvalidDate_ReturnsBadRequest() throws Exception {
+        mockMvc.perform(post("/admin/domains/10/expiry").param("expiryDate", "not-a-date"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("날짜 형식이 올바르지 않습니다 (YYYY-MM-DD)."));
+
+        verifyNoInteractions(adminService);
+    }
+
+    @Test
+    @DisplayName("예외 매핑: NoSuchElementException은 404, IllegalStateException은 409로 반환")
+    void exceptionHandlers_Map404And409() throws Exception {
+        willThrow(new NoSuchElementException("존재하지 않는 도메인입니다."))
+                .given(adminService).transferDomainOwnership(999L, 2L);
+        willThrow(new IllegalStateException("관리자 계정은 정지할 수 없습니다."))
+                .given(adminService).setUserBanned(1L, true);
+
+        mockMvc.perform(post("/admin/domains/999/transfer").param("newUserId", "2"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.message").value("존재하지 않는 도메인입니다."));
+
+        mockMvc.perform(post("/admin/users/1/ban").param("banned", "true"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value("관리자 계정은 정지할 수 없습니다."));
     }
 }

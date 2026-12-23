@@ -16,7 +16,6 @@ import top.nulldns.subdns.entity.DomainRecord;
 import top.nulldns.subdns.entity.User;
 import top.nulldns.subdns.entity.UserDomain;
 import top.nulldns.subdns.repository.DomainRecordRepository;
-import top.nulldns.subdns.repository.UserDomainRepository;
 import top.nulldns.subdns.service.domain.DomainRecordService;
 import top.nulldns.subdns.service.domain.UserDomainService;
 import top.nulldns.subdns.service.domain.UserService;
@@ -36,7 +35,6 @@ public class AdminService {
     private final DomainRecordService domainRecordService;
     private final UserService userService;
     private final PDNSService pdnsService;
-    private final UserDomainRepository userDomainRepository;
     private final DomainRecordRepository domainRecordRepository;
     private final LockService lockService;
 
@@ -99,8 +97,11 @@ public class AdminService {
     }
 
     public List<AdminDomainDto> getDomainsByUser(Long userId) {
-        List<UserDomain> userDomains = userDomainRepository.findByUserId(userId);
-        return toPerRecordDtos(userDomains);
+        List<UserDomain> userDomains = userDomainService.getUserDomains(userId);
+        Map<Long, List<DomainRecord>> recordsMap = fetchRecordsGroupedByDomainId(userDomains);
+        return userDomains.stream()
+                .map(d -> AdminDomainDto.from(d, recordsMap.getOrDefault(d.getId(), List.of())))
+                .toList();
     }
 
     public void updateExpiryDate(Long domainId, LocalDate newExpiryDate) {
@@ -118,44 +119,27 @@ public class AdminService {
                 .collect(Collectors.groupingBy(r -> r.getUserDomain().getId()));
     }
 
-    private List<AdminDomainDto> toPerRecordDtos(List<UserDomain> domains) {
-        Map<Long, List<DomainRecord>> recordsMap = fetchRecordsGroupedByDomainId(domains);
-        List<AdminDomainDto> result = new ArrayList<>();
-        for (UserDomain d : domains) {
-            List<DomainRecord> records = recordsMap.getOrDefault(d.getId(), List.of());
-            if (records.isEmpty()) {
-                result.add(AdminDomainDto.from(d));
-            } else {
-                for (DomainRecord r : records) {
-                    result.add(AdminDomainDto.from(d, r));
-                }
-            }
-        }
-        return result;
-    }
-
     public void transferDomainOwnership(Long domainId, Long newUserId) {
         if (domainId == null || newUserId == null) {
             throw new IllegalArgumentException("도메인 ID와 새 소유자 ID는 필수입니다.");
         }
 
-        Optional<UserDomain> domainOpt = userDomainRepository.findById(domainId);
-        if (domainOpt.isEmpty()) {
-            return;
+        UserDomain domain = userDomainService.getUserDomainById(domainId);
+        if (domain == null) {
+            throw new NoSuchElementException("존재하지 않는 도메인입니다.");
         }
 
         String userLockKey = LOCK_KEY_PREFIX + "user:" + newUserId;
-        String domainLockKey = LockService.domainLockKey(domainOpt.get().toFullDomain());
+        String domainLockKey = LockService.domainLockKey(domain.toFullDomain());
 
         String userLockValue = lockService.lock(userLockKey);
         try {
             String domainLockValue = lockService.lock(domainLockKey);
             try {
-                Optional<UserDomain> targetOpt = userDomainRepository.findById(domainId);
-                if (targetOpt.isEmpty()) {
-                    return;
+                UserDomain target = userDomainService.getUserDomainById(domainId);
+                if (target == null) {
+                    throw new NoSuchElementException("존재하지 않는 도메인입니다.");
                 }
-                UserDomain target = targetOpt.get();
                 if (target.getStatus() == Status.DELETE_PENDING) {
                     throw new IllegalStateException("삭제 대기 중인 도메인은 소유권을 이전할 수 없습니다.");
                 }
@@ -185,16 +169,19 @@ public class AdminService {
             throw new IllegalArgumentException("도메인 ID는 필수입니다.");
         }
 
-        Optional<UserDomain> domainOpt = userDomainRepository.findById(domainId);
-        if (domainOpt.isEmpty()) {
-            return;
+        UserDomain domain = userDomainService.getUserDomainById(domainId);
+        if (domain == null) {
+            throw new NoSuchElementException("존재하지 않는 도메인입니다.");
         }
 
-        String lockKey = LockService.domainLockKey(domainOpt.get().toFullDomain());
+        String lockKey = LockService.domainLockKey(domain.toFullDomain());
         String lockValue = lockService.lock(lockKey);
         try {
-            userDomainRepository.findById(domainId)
-                    .ifPresent(target -> pdnsService.deleteUserDomains(List.of(target)));
+            UserDomain target = userDomainService.getUserDomainById(domainId);
+            if (target == null) {
+                throw new NoSuchElementException("존재하지 않는 도메인입니다.");
+            }
+            pdnsService.deleteUserDomains(List.of(target));
         } finally {
             lockService.unlock(lockKey, lockValue);
         }

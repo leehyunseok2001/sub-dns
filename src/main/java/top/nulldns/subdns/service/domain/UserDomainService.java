@@ -20,6 +20,7 @@ import top.nulldns.subdns.service.infra.LockService;
 
 import java.time.LocalDate;
 import java.util.List;
+import java.util.NoSuchElementException;
 import java.util.Optional;
 
 @Service
@@ -125,17 +126,20 @@ public class UserDomainService {
     }
 
     public void transferOwnership(FullDomain fullDomain, User newOwner) {
-        userDomainRepository.findByLabelAndZone(fullDomain.labelValue(), fullDomain.zoneValue()).ifPresent(domain -> {
-            domain.transferOwnership(newOwner);
-            userDomainRepository.save(domain);
-        });
+        UserDomain domain = userDomainRepository.findByLabelAndZone(fullDomain.labelValue(), fullDomain.zoneValue())
+                .orElseThrow(() -> new NoSuchElementException("존재하지 않는 도메인입니다."));
+        domain.transferOwnership(newOwner);
+        userDomainRepository.save(domain);
     }
 
     public void updateExpiryDate(Long domainId, LocalDate newExpiryDate) {
-        userDomainRepository.findById(domainId).ifPresent(domain -> {
-            domain.updateExpiryDate(newExpiryDate);
-            userDomainRepository.save(domain);
-        });
+        if (newExpiryDate == null) {
+            throw new IllegalArgumentException("만료일은 필수입니다.");
+        }
+        UserDomain domain = userDomainRepository.findById(domainId)
+                .orElseThrow(() -> new NoSuchElementException("존재하지 않는 도메인입니다."));
+        domain.updateExpiryDate(newExpiryDate);
+        userDomainRepository.save(domain);
     }
 
     public void setStatusActive(UserDomain domain) {

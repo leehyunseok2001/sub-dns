@@ -18,29 +18,29 @@ public record AdminDomainDto(
     LocalDate expiryDate,
     Status domainStatus
 ) {
-    public Status status() {
-        return domainStatus;
+    // 레코드 타입을 안전하게 문자열로 변환 (null 시 "-" 반환)
+    private static String formatRecordType(DomainRecord record) {
+        return (record != null && record.getRecordType() != null)
+                ? record.getRecordType().value()
+                : "-";
     }
 
-    public static AdminDomainDto from(UserDomain domain, DomainRecord record) {
-        return new AdminDomainDto(
-            domain.getId(),
-            domain.getUser() != null ? domain.getUser().getId() : null,
-            domain.getUser() != null ? domain.getUser().getProviderId() : null,
-            domain.getFullDomain(),
-            record != null && record.getRecordType() != null ? record.getRecordType().value() : null,
-            record != null ? record.getContent() : null,
-            domain.getExpiryDate(),
-            record != null ? record.getStatus() : domain.getStatus()
-        );
+    // 레코드 내용을 null-safe 문자열로 변환
+    private static String formatRecordContent(DomainRecord record) {
+        return (record != null && record.getContent() != null)
+                ? record.getContent()
+                : "";
     }
 
     public static AdminDomainDto from(UserDomain domain, List<DomainRecord> records) {
+        Long userId = domain.getUser() != null ? domain.getUser().getId() : null;
+        String providerId = domain.getUser() != null ? domain.getUser().getProviderId() : null;
+
         if (records == null || records.isEmpty()) {
             return new AdminDomainDto(
                 domain.getId(),
-                domain.getUser() != null ? domain.getUser().getId() : null,
-                domain.getUser() != null ? domain.getUser().getProviderId() : null,
+                userId,
+                providerId,
                 domain.getFullDomain(),
                 "-",
                 "(레코드 없음)",
@@ -49,27 +49,33 @@ public record AdminDomainDto(
             );
         }
         if (records.size() == 1) {
-            return from(domain, records.get(0));
+            DomainRecord single = records.get(0);
+            return new AdminDomainDto(
+                domain.getId(),
+                userId,
+                providerId,
+                domain.getFullDomain(),
+                formatRecordType(single),
+                formatRecordContent(single),
+                domain.getExpiryDate(),
+                domain.getStatus()
+            );
         }
         String joinedTypes = records.stream()
-                .map(r -> r.getRecordType().value())
+                .map(AdminDomainDto::formatRecordType)
                 .collect(Collectors.joining(", "));
         String joinedContent = records.stream()
-                .map(r -> "[" + r.getRecordType().value() + "] " + r.getContent())
+                .map(r -> "[" + formatRecordType(r) + "] " + formatRecordContent(r))
                 .collect(Collectors.joining(" | "));
         return new AdminDomainDto(
             domain.getId(),
-            domain.getUser() != null ? domain.getUser().getId() : null,
-            domain.getUser() != null ? domain.getUser().getProviderId() : null,
+            userId,
+            providerId,
             domain.getFullDomain(),
             joinedTypes,
             joinedContent,
             domain.getExpiryDate(),
             domain.getStatus()
         );
-    }
-
-    public static AdminDomainDto from(UserDomain domain) {
-        return from(domain, (DomainRecord) null);
     }
 }

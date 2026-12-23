@@ -19,6 +19,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 @ExtendWith(MockitoExtension.class)
@@ -26,6 +27,9 @@ class UserServiceTest {
 
     @Mock
     private UserRepository userRepository;
+
+    @Mock
+    private CheckAdminService checkAdminService;
 
     @InjectMocks
     private UserService userService;
@@ -213,6 +217,7 @@ class UserServiceTest {
                 .status(UserStatus.ACTIVE)
                 .build();
         given(userRepository.findById(1L)).willReturn(Optional.of(user));
+        given(checkAdminService.isAdmin(1L)).willReturn(false);
 
         // when
         userService.setBanned(1L, true);
@@ -279,20 +284,63 @@ class UserServiceTest {
     }
 
     @Test
-    @DisplayName("getBannedCount: 정지된(BANNED) 회원 수를 반환한다")
+    @DisplayName("setBanned: DELETE_PENDING 사용자의 상태 변경 시 IllegalStateException이 발생한다")
+    void setBanned_DeletePendingUser_ThrowsIllegalState() {
+        User user = User.builder()
+                .id(1L)
+                .provider("GITHUB")
+                .providerId("u1")
+                .status(UserStatus.DELETE_PENDING)
+                .build();
+        given(userRepository.findById(1L)).willReturn(Optional.of(user));
+
+        assertThatThrownBy(() -> userService.setBanned(1L, true))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("탈퇴 진행 중");
+
+        verify(userRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("setBanned: 관리자 계정을 정지하려 하면 IllegalStateException이 발생한다")
+    void setBanned_AdminUser_ThrowsIllegalState() {
+        User admin = User.builder()
+                .id(1L)
+                .provider("GITHUB")
+                .providerId("admin")
+                .status(UserStatus.ACTIVE)
+                .build();
+        given(userRepository.findById(1L)).willReturn(Optional.of(admin));
+        given(checkAdminService.isAdmin(1L)).willReturn(true);
+
+        assertThatThrownBy(() -> userService.setBanned(1L, true))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("관리자 계정");
+
+        verify(userRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("updateMaxDomains: 음수 입력 시 IllegalArgumentException이 발생한다")
+    void updateMaxDomains_Negative_ThrowsIllegalArgument() {
+        assertThatThrownBy(() -> userService.updateMaxDomains(1L, -1))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("0 이상");
+
+        verify(userRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("getBannedCount: 정지된(BANNED) 회원 수를 countByStatus로 반환한다")
     void getBannedCount_ReturnsBannedCount() {
         // given
-        List<User> bannedUsers = List.of(
-                User.builder().id(1L).status(UserStatus.BANNED).build(),
-                User.builder().id(2L).status(UserStatus.BANNED).build()
-        );
-        given(userRepository.findByStatus(UserStatus.BANNED)).willReturn(bannedUsers);
+        given(userRepository.countByStatus(UserStatus.BANNED)).willReturn(2L);
 
         // when
         long bannedCount = userService.getBannedCount();
 
         // then
         assertThat(bannedCount).isEqualTo(2L);
-        verify(userRepository).findByStatus(UserStatus.BANNED);
+        verify(userRepository).countByStatus(UserStatus.BANNED);
     }
 }

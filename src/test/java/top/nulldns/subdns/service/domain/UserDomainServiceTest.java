@@ -389,6 +389,18 @@ class UserDomainServiceTest {
     }
 
     @Test
+    @DisplayName("transferOwnership: 미존재 도메인 시 NoSuchElementException을 던진다")
+    void transferOwnership_MissingDomain_ThrowsNoSuchElement() {
+        User newOwner = User.builder().id(2L).build();
+        given(userDomainRepository.findByLabelAndZone("missing", "nulldns.top"))
+                .willReturn(Optional.empty());
+
+        assertThatThrownBy(() -> userDomainService.transferOwnership(FullDomain.of("missing", "nulldns.top"), newOwner))
+                .isInstanceOf(java.util.NoSuchElementException.class);
+        verify(userDomainRepository, never()).save(any());
+    }
+
+    @Test
     @DisplayName("updateExpiryDate: domainId로 조회 후 만료일을 변경하고 저장한다")
     void updateExpiryDate_UpdatesDateAndSaves() {
         // given
@@ -402,6 +414,24 @@ class UserDomainServiceTest {
         // then
         assertThat(domain.getExpiryDate()).isEqualTo(newExpiry);
         verify(userDomainRepository).save(domain);
+    }
+
+    @Test
+    @DisplayName("updateExpiryDate: 만료일이 null이면 IllegalArgumentException을 던진다")
+    void updateExpiryDate_NullDate_ThrowsIllegalArgument() {
+        assertThatThrownBy(() -> userDomainService.updateExpiryDate(1L, null))
+                .isInstanceOf(IllegalArgumentException.class);
+        verify(userDomainRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("updateExpiryDate: 미존재 domainId면 NoSuchElementException을 던진다")
+    void updateExpiryDate_MissingDomain_ThrowsNoSuchElement() {
+        given(userDomainRepository.findById(999L)).willReturn(Optional.empty());
+
+        assertThatThrownBy(() -> userDomainService.updateExpiryDate(999L, LocalDate.of(2027, 1, 1)))
+                .isInstanceOf(java.util.NoSuchElementException.class);
+        verify(userDomainRepository, never()).save(any());
     }
 
     @Test

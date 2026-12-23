@@ -12,5 +12,7 @@ public interface UserRepository extends JpaRepository<User, Long> {
 
     List<User> findByStatus(UserStatus status);
 
+    long countByStatus(UserStatus status);
+
     List<User> findByProviderIdContaining(String providerId);
 }

@@ -189,9 +189,9 @@ public class PDNSService {
                         }
                     }
                 }
-                // 최대 레코드수 체크 (새로운 도메인을 추가할 때만 체크)
+                // 최대 도메인 수 체크 (새로운 도메인을 추가할 때만 체크)
                 if (!isAdmin && isNewDomain && !isNotOverMaxDomains(user)) {
-                    throw new IllegalStateException("최대 레코드 수 초과");
+                    throw new IllegalStateException("최대 도메인 수 초과");
                 }
                 // 파라미터 체크
                 if (!PDNSRecordValidator.validate(type, content, isAdmin)) {
@@ -558,10 +558,7 @@ public class PDNSService {
                 .body(body)
                 .retrieve()
                 .onStatus(HttpStatusCode::isError, (req, res) -> {
-                    String errorBody = "";
-                    try {
-                        errorBody = new String(res.getBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
-                    } catch (Exception ignored) {}
+                    String errorBody = readErrorBody(res);
                     log.error("PowerDNS API 존 생성 실패 [상태: {}]: {}", res.getStatusCode(), errorBody);
                     throw new IllegalStateException("PowerDNS API 존 생성 중 에러 발생: " + res.getStatusCode() + " - " + errorBody);
                 })
@@ -581,11 +578,24 @@ public class PDNSService {
         }
         restClient.delete()
                 .uri("zones/{zone}", zone.toFqdn())
-                .header("X-API-Key", pdnsProperties.getApiKey())
                 .retrieve()
+                .onStatus(HttpStatusCode::isError, (req, res) -> {
+                    String errorBody = readErrorBody(res);
+                    log.error("PowerDNS API 존 삭제 실패 [상태: {}]: {}", res.getStatusCode(), errorBody);
+                    throw new IllegalStateException("PowerDNS API 존 삭제 중 에러 발생: " + res.getStatusCode() + " - " + errorBody);
+                })
                 .toBodilessEntity();
         log.info("존 삭제 완료: {}", zone.value());
         this.refreshZones(true);
+    }
+
+    // PowerDNS API 에러 응답 본문을 안전하게 문자열로 읽기
+    private String readErrorBody(org.springframework.http.client.ClientHttpResponse res) {
+        try {
+            return new String(res.getBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        } catch (Exception ignored) {
+            return "";
+        }
     }
 
     /**

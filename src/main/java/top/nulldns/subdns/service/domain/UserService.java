@@ -15,6 +15,7 @@ import java.util.NoSuchElementException;
 @Slf4j
 public class UserService {
     private final UserRepository userRepository;
+    private final CheckAdminService checkAdminService;
 
     public User findUser(String provider, String providerId) {
         return userRepository.findByProviderAndProviderId(provider, providerId).orElse(null);
@@ -53,11 +54,20 @@ public class UserService {
 
     public void setBanned(Long userId, boolean banned) {
         User user = getUserById(userId);
+        if (user.getStatus() == UserStatus.DELETE_PENDING) {
+            throw new IllegalStateException("탈퇴 진행 중인 사용자의 상태는 변경할 수 없습니다.");
+        }
+        if (banned && checkAdminService.isAdmin(userId)) {
+            throw new IllegalStateException("관리자 계정은 정지할 수 없습니다.");
+        }
         user.updateStatus(banned ? UserStatus.BANNED : UserStatus.ACTIVE);
         userRepository.save(user);
     }
 
     public void updateMaxDomains(Long userId, int maxDomains) {
+        if (maxDomains < 0) {
+            throw new IllegalArgumentException("최대 도메인 수는 0 이상이어야 합니다.");
+        }
         User user = getUserById(userId);
         user.updateMaxDomains(maxDomains);
         userRepository.save(user);
@@ -68,6 +78,6 @@ public class UserService {
     }
 
     public long getBannedCount() {
-        return userRepository.findByStatus(UserStatus.BANNED).size();
+        return userRepository.countByStatus(UserStatus.BANNED);
     }
 }

@@ -4,6 +4,8 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 // --- UI Utilities ---
+let loadingCount = 0;
+
 function showLoading(show) {
     document.getElementById('loadingOverlay').classList.toggle('hidden', !show);
 }
@@ -40,12 +42,13 @@ function closeModal() {
 }
 
 async function apiFetch(url, options = {}) {
-    showLoading(true);
+    if (++loadingCount === 1) showLoading(true);
     
     // CSRF 토큰 쿠키에서 읽어오기
-    const csrfToken = document.cookie.split('; ')
+    const rawCsrfToken = document.cookie.split('; ')
         .find(row => row.startsWith('XSRF-TOKEN='))
         ?.split('=')[1];
+    const csrfToken = rawCsrfToken ? decodeURIComponent(rawCsrfToken) : null;
 
     if (csrfToken && (!options.method || options.method !== 'GET')) {
         options.headers = {
@@ -65,7 +68,10 @@ async function apiFetch(url, options = {}) {
         alert(e.message);
         throw e;
     } finally {
-        showLoading(false);
+        if (--loadingCount <= 0) {
+            loadingCount = 0;
+            showLoading(false);
+        }
     }
 }
 
@@ -117,7 +123,7 @@ async function searchUsers() {
 
             const item = document.createElement('div');
             item.className = 'admin-item';
-            item.addEventListener('click', () => toggleUserDomains(user.id, item));
+            item.addEventListener('click', () => toggleUserDomains(user.id));
 
             const header = document.createElement('div');
             header.className = 'admin-item-header';
@@ -126,9 +132,10 @@ async function searchUsers() {
             title.className = 'admin-item-title';
             title.textContent = `${user.provider}: ${user.providerId} (ID: ${user.id})`;
 
+            const status = user.status || (user.banned ? 'BANNED' : 'ACTIVE');
             const badge = document.createElement('span');
-            badge.className = `badge ${user.banned ? 'badge-banned' : 'badge-active'}`;
-            badge.textContent = user.banned ? 'BANNED' : 'ACTIVE';
+            badge.className = `badge ${status === 'ACTIVE' ? 'badge-active' : 'badge-banned'}`;
+            badge.textContent = status;
 
             header.appendChild(title);
             header.appendChild(badge);
@@ -137,17 +144,19 @@ async function searchUsers() {
             actions.className = 'admin-item-actions';
             actions.addEventListener('click', e => e.stopPropagation());
 
-            const banBtn = document.createElement('button');
-            banBtn.className = 'btn-admin';
-            banBtn.textContent = user.banned ? '해제' : '정지';
-            banBtn.addEventListener('click', () => toggleBan(user.id, !user.banned));
+            if (status !== 'DELETE_PENDING') {
+                const banBtn = document.createElement('button');
+                banBtn.className = 'btn-admin';
+                banBtn.textContent = user.banned ? '해제' : '정지';
+                banBtn.addEventListener('click', () => toggleBan(user.id, !user.banned));
+                actions.appendChild(banBtn);
+            }
 
             const maxBtn = document.createElement('button');
             maxBtn.className = 'btn-admin';
             maxBtn.textContent = `한도(${user.maxDomains})`;
-            maxBtn.addEventListener('click', () => changeMaxRecords(user.id, user.maxDomains));
+            maxBtn.addEventListener('click', () => changeMaxDomains(user.id, user.maxDomains));
 
-            actions.appendChild(banBtn);
             actions.appendChild(maxBtn);
 
             item.appendChild(header);
@@ -167,18 +176,26 @@ async function searchUsers() {
     }
 }
 
-async function toggleUserDomains(userId, element) {
+async function toggleUserDomains(userId) {
     const container = document.getElementById(`userDomains-${userId}`);
     if (!container.classList.contains('hidden')) {
         container.classList.add('hidden');
         return;
     }
 
-    setStatusMessage(container, '도메인 불러오는 중...');
     container.classList.remove('hidden');
+    await loadUserDomains(userId);
+}
+
+// 사용자의 보유 도메인 목록을 컨테이너를 닫지 않고 재조회·렌더링
+async function loadUserDomains(userId) {
+    const container = document.getElementById(`userDomains-${userId}`);
+    if (!container) return;
+
+    setStatusMessage(container, '도메인 불러오는 중...');
 
     try {
-        const domains = await apiFetch(`/admin/users/${userId}/domains`);
+        const domains = await apiFetch(`/admin/users/${encodeURIComponent(userId)}/domains`);
         if (domains.length === 0) {
             setStatusMessage(container, '보유한 도메인이 없습니다.');
             return;
@@ -199,7 +216,7 @@ async function toggleUserDomains(userId, element) {
 
             const title = document.createElement('span');
             title.className = 'admin-item-title admin-item-title-sm';
-            title.textContent = `${d.fullDomain} (${d.recordType})`;
+            title.textContent = `${d.fullDomain} (${d.recordType ?? '-'})`;
             header.appendChild(title);
 
             const content = document.createElement('div');
@@ -208,7 +225,7 @@ async function toggleUserDomains(userId, element) {
 
             const meta = document.createElement('div');
             meta.className = 'admin-item-meta';
-            meta.textContent = `만료: ${d.expiryDate} | 상태: ${d.domainStatus}`;
+            meta.textContent = `만료: ${d.expiryDate ?? '-'} | 상태: ${d.domainStatus ?? '-'}`;
 
             const actions = document.createElement('div');
             actions.className = 'admin-item-actions admin-item-actions-sm';
@@ -216,12 +233,15 @@ async function toggleUserDomains(userId, element) {
             const deleteBtn = document.createElement('button');
             deleteBtn.className = 'btn-admin btn-sm btn-cancel';
             deleteBtn.textContent = '삭제';
-            deleteBtn.addEventListener('click', () => deleteDomain(d.id, d.fullDomain, () => toggleUserDomains(userId, null)));
+            deleteBtn.addEventListener('click', () => deleteDomain(d.id, d.fullDomain, () => {
+                loadUserDomains(userId);
+                loadStats();
+            }));
 
             const expiryBtn = document.createElement('button');
             expiryBtn.className = 'btn-admin btn-sm';
             expiryBtn.textContent = '만료일';
-            expiryBtn.addEventListener('click', () => changeExpiryDate(d.id, d.expiryDate, () => toggleUserDomains(userId, null)));
+            expiryBtn.addEventListener('click', () => changeExpiryDate(d.id, d.expiryDate ?? '-', () => loadUserDomains(userId)));
 
             actions.appendChild(deleteBtn);
             actions.appendChild(expiryBtn);
@@ -252,15 +272,19 @@ async function toggleBan(userId, banned) {
     });
 }
 
-async function changeMaxRecords(userId, current) {
+async function changeMaxDomains(userId, current) {
     openModal({
         title: '한도 수정',
-        message: '새로운 최대 레코드 한도를 입력하세요.',
+        message: '새로운 최대 도메인 한도를 입력하세요.',
         inputPlaceholder: current.toString(),
         onConfirm: async (newVal) => {
-            if (!newVal) return;
+            const trimmed = newVal ? String(newVal).trim() : '';
+            if (!/^\d+$/.test(trimmed)) {
+                alert('0 이상의 정수를 입력하세요.');
+                return;
+            }
             try {
-                await apiFetch(`/admin/users/${userId}/maxRecords?maxRecords=${newVal}`, { method: 'POST' });
+                await apiFetch(`/admin/users/${encodeURIComponent(userId)}/maxDomains?maxDomains=${encodeURIComponent(trimmed)}`, { method: 'POST' });
                 searchUsers();
             } catch (e) {}
         }
@@ -282,7 +306,7 @@ async function searchDomains(page = 0) {
     if (pagination) pagination.replaceChildren();
 
     try {
-        const url = `/admin/domains?query=${encodeURIComponent(query)}&page=${page}&size=10&sort=${sortVal[0]}&direction=${sortVal[1].toUpperCase()}`;
+        const url = `/admin/domains?query=${encodeURIComponent(query)}&page=${page}&size=10&sort=${encodeURIComponent(sortVal[0] + ',' + sortVal[1])}`;
         const data = await apiFetch(url);
 
         if (data.content.length === 0) {
@@ -300,11 +324,12 @@ async function searchDomains(page = 0) {
 
             const title = document.createElement('span');
             title.className = 'admin-item-title';
-            title.textContent = `${d.fullDomain} (${d.recordType})`;
+            title.textContent = `${d.fullDomain} (${d.recordType ?? '-'})`;
 
+            const status = d.domainStatus ?? '-';
             const badge = document.createElement('span');
-            badge.className = 'badge badge-active';
-            badge.textContent = d.domainStatus;
+            badge.className = `badge ${status === 'ACTIVE' ? 'badge-active' : 'badge-banned'}`;
+            badge.textContent = status;
 
             header.appendChild(title);
             header.appendChild(badge);
@@ -315,7 +340,7 @@ async function searchDomains(page = 0) {
 
             const meta = document.createElement('div');
             meta.className = 'admin-item-meta-list';
-            meta.textContent = `소유자 ID: ${d.userId} (${d.providerId}) | 만료: ${d.expiryDate}`;
+            meta.textContent = `소유자 ID: ${d.userId ?? '-'} (${d.providerId ?? '-'}) | 만료: ${d.expiryDate ?? '-'}`;
 
             const actions = document.createElement('div');
             actions.className = 'admin-item-actions';
@@ -323,7 +348,10 @@ async function searchDomains(page = 0) {
             const deleteBtn = document.createElement('button');
             deleteBtn.className = 'btn-admin btn-cancel';
             deleteBtn.textContent = '강제삭제';
-            deleteBtn.addEventListener('click', () => deleteDomain(d.id, d.fullDomain, () => searchDomains(currentDomainPage)));
+            deleteBtn.addEventListener('click', () => deleteDomain(d.id, d.fullDomain, () => {
+                searchDomains(currentDomainPage);
+                loadStats();
+            }));
 
             const transferBtn = document.createElement('button');
             transferBtn.className = 'btn-admin';
@@ -333,7 +361,7 @@ async function searchDomains(page = 0) {
             const expiryBtn = document.createElement('button');
             expiryBtn.className = 'btn-admin';
             expiryBtn.textContent = '만료일';
-            expiryBtn.addEventListener('click', () => changeExpiryDate(d.id, d.expiryDate, () => searchDomains(currentDomainPage)));
+            expiryBtn.addEventListener('click', () => changeExpiryDate(d.id, d.expiryDate ?? '-', () => searchDomains(currentDomainPage)));
 
             actions.appendChild(deleteBtn);
             actions.appendChild(transferBtn);
@@ -493,7 +521,7 @@ async function deleteZone(zone) {
         onConfirm: async (code) => {
             if (code !== 'DELETE') return;
             try {
-                await apiFetch(`/admin/deleteZone/${zone}/${code}`, { method: 'POST' });
+                await apiFetch(`/admin/deleteZone/${encodeURIComponent(zone)}/${encodeURIComponent(code)}`, { method: 'POST' });
                 loadZones();
                 loadStats();
             } catch (e) {}

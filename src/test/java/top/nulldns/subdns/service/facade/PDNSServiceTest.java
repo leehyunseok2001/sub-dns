@@ -1027,13 +1027,13 @@ class PDNSServiceTest {
     }
 
     @Test
-    @DisplayName("deleteZone: 끝점이 여러 개였던 입력도 이중 점 없이 zones/{zone}. URI로 삭제 요청한다")
+    @DisplayName("deleteZone: 끝점이 여러 개였던 입력도 이중 점 없이 zones/{zone}. URI로 삭제 요청하고 X-API-Key를 중복 전송하지 않는다")
     void deleteZone_DoesNotDoubleDotInUri() {
-        given(pdnsProperties.getApiKey()).willReturn("test-key");
         given(instanceIdProvider.getInstanceId()).willReturn("inst-1");
 
         mockServer.expect(requestTo("http://mock-pdns:8081/api/v1/servers/localhost/zones/nulldns.top."))
                 .andExpect(method(HttpMethod.DELETE))
+                .andExpect(headerDoesNotExist("X-API-Key"))
                 .andRespond(withStatus(HttpStatus.NO_CONTENT));
         mockServer.expect(requestTo("http://mock-pdns:8081/api/v1/servers/localhost/zones"))
                 .andExpect(method(HttpMethod.GET))
@@ -1044,6 +1044,21 @@ class PDNSServiceTest {
         assertThat(pdnsService.isAllowZone(DomainZone.of("other.top"))).isTrue();
         assertThat(pdnsService.isAllowZone(DomainZone.of("nulldns.top"))).isFalse();
         assertThat(pdnsService.isAllowZone(null)).isFalse();
+        verify(pdnsProperties, never()).getApiKey();
+        mockServer.verify();
+    }
+
+    @Test
+    @DisplayName("deleteZone: PowerDNS API가 에러를 반환하면 IllegalStateException을 던진다")
+    void deleteZone_ErrorStatus_ThrowsIllegalState() {
+        mockServer.expect(requestTo("http://mock-pdns:8081/api/v1/servers/localhost/zones/nulldns.top."))
+                .andExpect(method(HttpMethod.DELETE))
+                .andRespond(withStatus(HttpStatus.INTERNAL_SERVER_ERROR).body("pdns failure"));
+
+        assertThatThrownBy(() -> pdnsService.deleteZone(DomainZone.of("nulldns.top")))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("PowerDNS API 존 삭제 중 에러 발생");
+
         mockServer.verify();
     }
 
