@@ -40,6 +40,12 @@ public class UserService {
         userRepository.save(user);
     }
 
+    // 탈퇴 실패 시 DELETE_PENDING 상태를 ACTIVE로 원복
+    public void restoreActive(User user) {
+        user.updateStatus(UserStatus.ACTIVE);
+        userRepository.save(user);
+    }
+
     public void delete(User user) {
         userRepository.delete(user);
     }

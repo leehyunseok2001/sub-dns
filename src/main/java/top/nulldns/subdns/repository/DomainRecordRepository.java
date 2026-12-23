@@ -15,10 +15,14 @@ import java.util.Optional;
 
 public interface DomainRecordRepository extends JpaRepository<DomainRecord, Long> {
 
+    @Override
+    @EntityGraph(attributePaths = {"userDomain", "userDomain.user"})
+    Optional<DomainRecord> findById(Long id);
+
     @EntityGraph(attributePaths = {"userDomain"})
     List<DomainRecord> findByUserDomain(UserDomain userDomain);
 
-    @EntityGraph(attributePaths = {"userDomain"})
+    @EntityGraph(attributePaths = {"userDomain", "userDomain.user"})
     List<DomainRecord> findByUserDomainIdIn(List<Long> domainIds);
 
     @EntityGraph(attributePaths = {"userDomain"})

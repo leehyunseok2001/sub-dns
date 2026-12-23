@@ -33,6 +33,7 @@ public interface UserDomainRepository extends JpaRepository<UserDomain, Long> {
 
     List<UserDomain> findByStatus(Status status);
 
+    @EntityGraph(attributePaths = {"user"})
     List<UserDomain> findByZone(String zone);
 
     List<UserDomain> findByExpiryDateBeforeAndIdGreaterThanOrderByIdAsc(LocalDate now, Long lastId, Pageable pageable);

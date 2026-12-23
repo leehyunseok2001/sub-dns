@@ -154,8 +154,8 @@ class PDNSRecordValidatorTest {
         assertThat(PDNSRecordValidator.validate(RecordType.CNAME, "app.github.io", false)).isFalse();
         assertThat(PDNSRecordValidator.validate(RecordType.CNAME, "app.github.io", true)).isTrue();
 
-        assertThat(PDNSRecordValidator.validate(RecordType.TXT, "a".repeat(255), false)).isTrue();
-        assertThat(PDNSRecordValidator.validate(RecordType.TXT, "a".repeat(256), false)).isFalse();
+        assertThat(PDNSRecordValidator.validate(RecordType.TXT, "a".repeat(253), false)).isTrue();
+        assertThat(PDNSRecordValidator.validate(RecordType.TXT, "a".repeat(254), false)).isFalse();
     }
 
     @Test
@@ -182,12 +182,13 @@ class PDNSRecordValidatorTest {
         assertThat(PDNSRecordValidator.isIPv6("2001:db8::1 ")).isFalse();
         assertThat(PDNSRecordValidator.isIPv6("2001:db8::1")).isTrue();
 
-        // TXT: 빈 값/따옴표만/제어문자/UTF-8 255바이트 초과 차단, 백슬래시+따옴표 이스케이프 순서 검증
+        // TXT: 빈 값/따옴표만/제어문자/포맷 후 VARCHAR(255)·UTF-8 255B 초과 차단, 백슬래시+따옴표 이스케이프 순서 검증
         assertThat(PDNSRecordValidator.isValidTxt("")).isFalse();
         assertThat(PDNSRecordValidator.isValidTxt("\"\"")).isFalse();
         assertThat(PDNSRecordValidator.isValidTxt("line1\nline2")).isFalse();
-        assertThat(PDNSRecordValidator.isValidTxt("가".repeat(86))).isFalse(); // 258 bytes
-        assertThat(PDNSRecordValidator.isValidTxt("가".repeat(85))).isTrue();  // 255 bytes
+        assertThat(PDNSRecordValidator.isValidTxt("가".repeat(85))).isFalse(); // 포맷 후 257 bytes
+        assertThat(PDNSRecordValidator.isValidTxt("가".repeat(84))).isTrue();  // 포맷 후 254 bytes
+        assertThat(PDNSRecordValidator.isValidTxt("a".repeat(252) + "\"")).isFalse(); // 포맷 후 256자 (이스케이프 포함)
         assertThat(PDNSRecordValidator.formatContentByType(RecordType.TXT, "a\\b\"c"))
                 .isEqualTo("\"a\\\\b\\\"c\"");
 

@@ -364,4 +364,31 @@ class DomainRecordRepositoryTest {
         assertThat(loaded.hashCode()).isEqualTo(proxy.hashCode());
         assertThat(unsaved1).isNotEqualTo(unsaved2);
     }
+
+    @Test
+    @DisplayName("findById 및 findByUserDomainIdIn은 open-in-view=false 대비 userDomain과 user를 함께 페치한다")
+    void findByIdAndFindByUserDomainIdIn_FetchUserDomainAndUser() {
+        UserDomain reloadedDomain = userDomainRepository.findById(testDomain.getId()).orElseThrow();
+        DomainRecord saved = domainRecordRepository.saveAndFlush(DomainRecord.builder()
+                .userDomain(reloadedDomain)
+                .recordType(RecordType.A)
+                .content("10.20.30.40")
+                .ttl(3600)
+                .status(Status.ACTIVE)
+                .build());
+        Long savedId = saved.getId();
+        entityManager.clear();
+
+        DomainRecord byId = domainRecordRepository.findById(savedId).orElseThrow();
+        assertThat(org.hibernate.Hibernate.isInitialized(byId.getUserDomain())).isTrue();
+        assertThat(org.hibernate.Hibernate.isInitialized(byId.getUserDomain().getUser())).isTrue();
+        assertThat(byId.getUserDomain().getUser().getProviderId()).isNotBlank();
+
+        entityManager.clear();
+
+        List<DomainRecord> byIds = domainRecordRepository.findByUserDomainIdIn(List.of(testDomain.getId()));
+        assertThat(byIds).hasSize(1);
+        assertThat(org.hibernate.Hibernate.isInitialized(byIds.get(0).getUserDomain())).isTrue();
+        assertThat(org.hibernate.Hibernate.isInitialized(byIds.get(0).getUserDomain().getUser())).isTrue();
+    }
 }

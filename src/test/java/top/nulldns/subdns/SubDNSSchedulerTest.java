@@ -580,5 +580,37 @@ class SubDNSSchedulerTest {
             verify(mockLockService).unlock("pdns:free3.nulldns.top", "lock-3");
             verify(mockLockService).unlock("scheduler:expiry", "expiry-lock");
         }
+
+        @Test
+        @DisplayName("deleteExpiryDomain: acquireDomainLocks 도중 예외가 발생해도 선획득한 도메인 락을 누수 없이 해제한다")
+        void deleteExpiryDomain_ReleasesAcquiredLocksWhenAcquireFailsMidBatch() {
+            UserDomainService mockUserDomainService = mock(UserDomainService.class);
+            DomainRecordService mockDomainRecordService = mock(DomainRecordService.class);
+            PDNSService mockPdnsService = mock(PDNSService.class);
+            LockService mockLockService = mock(LockService.class);
+            StatusRegistryService mockStatusRegistryService = mock(StatusRegistryService.class);
+
+            SubDNSScheduler scheduler = new SubDNSScheduler(
+                    mockUserDomainService,
+                    mockDomainRecordService,
+                    mockPdnsService,
+                    mockLockService,
+                    mockStatusRegistryService
+            );
+
+            UserDomain valid = UserDomain.builder().id(1L).label("okhost").zone("nulldns.top").status(Status.ACTIVE).build();
+            UserDomain invalid = UserDomain.builder().id(2L).label("bad host!").zone("nulldns.top").status(Status.ACTIVE).build();
+
+            given(mockLockService.lock("scheduler:expiry")).willReturn("expiry-lock");
+            given(mockUserDomainService.getExpiredDomains(any(LocalDate.class), eq(0L), eq(50)))
+                    .willReturn(List.of(valid, invalid));
+            given(mockLockService.lock("pdns:okhost.nulldns.top")).willReturn("lock-1");
+
+            scheduler.deleteExpiryDomain();
+
+            verify(mockLockService).unlock("pdns:okhost.nulldns.top", "lock-1");
+            verify(mockLockService).unlock("scheduler:expiry", "expiry-lock");
+            verify(mockPdnsService, never()).deleteUserDomains(any());
+        }
     }
 }

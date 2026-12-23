@@ -131,7 +131,13 @@ public class PDNSRecordValidator {
             }
         }
 
-        return raw.getBytes(StandardCharsets.UTF_8).length <= 255;
+        // 저장·전송 시 감싸지는 따옴표와 이스케이프까지 포함한 길이가 VARCHAR(255) 및 DNS 255B 제한 이내인지 검증
+        String formatted = "\"" + escapeTxt(raw) + "\"";
+        return formatted.length() <= 255 && formatted.getBytes(StandardCharsets.UTF_8).length <= 255;
+    }
+
+    private static String escapeTxt(String raw) {
+        return raw.replace("\\", "\\\\").replace("\"", "\\\"");
     }
 
     // 외곽에 중첩된 큰따옴표(")나 작은따옴표(')를 원문만 남을 때까지 제거
@@ -157,8 +163,7 @@ public class PDNSRecordValidator {
         return switch (type) {
             case TXT -> {
                 String raw = stripOuterQuotes(content);
-                String escaped = raw.replace("\\", "\\\\").replace("\"", "\\\"");
-                yield "\"" + escaped + "\"";
+                yield "\"" + escapeTxt(raw) + "\"";
             }
             case CNAME -> content.endsWith(".") ? content : content + ".";
             case A, AAAA -> content;

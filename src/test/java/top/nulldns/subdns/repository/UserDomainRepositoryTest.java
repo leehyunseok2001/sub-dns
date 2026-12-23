@@ -313,4 +313,24 @@ class UserDomainRepositoryTest {
         assertThat(loaded.hashCode()).isEqualTo(proxy.hashCode());
         assertThat(unsaved1).isNotEqualTo(unsaved2);
     }
+
+    @Test
+    @DisplayName("findByZone은 open-in-view=false 대비 user 연관을 함께 페치한다")
+    void findByZone_FetchesUser() {
+        userDomainRepository.saveAndFlush(UserDomain.builder()
+                .user(testUser1)
+                .label("zonefetch")
+                .zone("nulldns.top")
+                .expiryDate(LocalDate.now().plusMonths(6))
+                .status(Status.ACTIVE)
+                .build());
+        entityManager.clear();
+
+        List<UserDomain> domains = userDomainRepository.findByZone("nulldns.top");
+        assertThat(domains).isNotEmpty();
+        assertThat(domains).allSatisfy(d -> {
+            assertThat(org.hibernate.Hibernate.isInitialized(d.getUser())).isTrue();
+            assertThat(d.getUser().getProviderId()).isNotBlank();
+        });
+    }
 }

@@ -127,13 +127,13 @@ public class SubDNSScheduler {
 
             List<UserDomain> processable = new ArrayList<>();
             Map<String, String> locks = new LinkedHashMap<>();
-            acquireDomainLocks(deleteDomains, processable, locks);
-
-            if (processable.isEmpty()) {
-                continue; // 현재 소배치만 잠겨 있으므로 다음 커서(lastId 이후) 배치를 계속 처리
-            }
-
             try {
+                acquireDomainLocks(deleteDomains, processable, locks);
+
+                if (processable.isEmpty()) {
+                    continue; // 현재 소배치만 잠겨 있으므로 다음 커서(lastId 이후) 배치를 계속 처리
+                }
+
                 List<UserDomain> successList = pdnsService.deleteUserDomains(processable);
                 deleted += successList.size();
             } finally {
@@ -152,13 +152,13 @@ public class SubDNSScheduler {
 
         List<UserDomain> processable = new ArrayList<>();
         Map<String, String> locks = new LinkedHashMap<>();
-        acquireDomainLocks(addPendingDomains, processable, locks);
-
-        if (processable.isEmpty()) {
-            return;
-        }
-
         try {
+            acquireDomainLocks(addPendingDomains, processable, locks);
+
+            if (processable.isEmpty()) {
+                return;
+            }
+
             for (UserDomain domain : processable) {
                 UserDomain latest = userDomainService.getUserDomainById(domain.getId());
                 if (latest != null
@@ -181,13 +181,13 @@ public class SubDNSScheduler {
 
         List<UserDomain> processable = new ArrayList<>();
         Map<String, String> locks = new LinkedHashMap<>();
-        acquireDomainLocks(deletePendingDomains, processable, locks);
-
-        if (processable.isEmpty()) {
-            return;
-        }
-
         try {
+            acquireDomainLocks(deletePendingDomains, processable, locks);
+
+            if (processable.isEmpty()) {
+                return;
+            }
+
             pdnsService.deleteUserDomains(processable);
         } finally {
             releaseDomainLocks(locks);
