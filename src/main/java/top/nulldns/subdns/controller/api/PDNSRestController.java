@@ -120,7 +120,7 @@ public class PDNSRestController {
         if (!isLoggedIn(session)) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
-        if (request == null || request.getRecords() == null || request.getRecords().isEmpty()) {
+        if (request.getRecords() == null || request.getRecords().isEmpty()) {
             return ResponseEntity.status(HttpStatus.BAD_REQUEST).build();
         }
 
@@ -220,7 +220,7 @@ public class PDNSRestController {
             label = DomainLabel.of(subDomain);
             displaySubDomain = label.value();
         } catch (IllegalArgumentException e) {
-            displaySubDomain = subDomain == null ? "" : subDomain.trim().toLowerCase(Locale.ROOT);
+            displaySubDomain = subDomain.trim().toLowerCase(Locale.ROOT);
         }
 
         boolean isAdmin = checkAdminService.isAdmin((Long) session.getAttribute("userId"));
@@ -240,7 +240,7 @@ public class PDNSRestController {
                 try {
                     canAdd = userDomainService.canAddSubDomain(FullDomain.of(label, zone));
                 } catch (IllegalArgumentException ignored) {
-                    canAdd = false;
+
                 }
             }
 

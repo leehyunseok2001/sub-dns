@@ -12,7 +12,6 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import top.nulldns.subdns.common.vo.DomainZone;
 import top.nulldns.subdns.common.vo.FullDomain;
-import top.nulldns.subdns.common.vo.RecordType;
 import top.nulldns.subdns.config.finalconfig.Status;
 import top.nulldns.subdns.entity.User;
 import top.nulldns.subdns.entity.UserDomain;
@@ -135,8 +134,7 @@ class DomainControllerTest {
                 .andExpect(view().name("domainDetail"))
                 .andExpect(model().attribute("isNew", false))
                 .andExpect(model().attribute("subDomain", "myhost"))
-                .andExpect(model().attribute("zone", "nulldns.top"))
-                .andExpect(model().attribute("recordTypes", RecordType.values()));
+                .andExpect(model().attribute("zone", "nulldns.top"));
     }
 
     @Test
@@ -176,8 +174,7 @@ class DomainControllerTest {
                         .param("zone", "nulldns.top"))
                 .andExpect(status().isOk())
                 .andExpect(view().name("domainDetail"))
-                .andExpect(model().attribute("isNew", true))
-                .andExpect(model().attribute("recordTypes", RecordType.values()));
+                .andExpect(model().attribute("isNew", true));
     }
 
     @Test

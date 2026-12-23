@@ -24,10 +24,6 @@ public class AuthController {
 
     @GetMapping("/run-login")
     public String loginSuccess(OAuth2AuthenticationToken token, HttpSession session, Model model) {
-        if (token == null) {
-            return "redirect:/login";
-        }
-
         String provider = token.getAuthorizedClientRegistrationId();
         String providerId = token.getName();
 
@@ -51,10 +47,6 @@ public class AuthController {
 
     @PostMapping("/signup")
     public String signupPost(OAuth2AuthenticationToken token, HttpSession session) {
-        if (token == null) {
-            return "redirect:/login";
-        }
-
         String provider = token.getAuthorizedClientRegistrationId();
         String providerId = token.getName();
 

@@ -116,10 +116,6 @@ public class AdminService {
     }
 
     public void transferDomainOwnership(Long domainId, Long newUserId) {
-        if (domainId == null || newUserId == null) {
-            throw new IllegalArgumentException("도메인 ID와 새 소유자 ID는 필수입니다.");
-        }
-
         UserDomain domain = userDomainService.getUserDomainById(domainId);
         if (domain == null) {
             throw new NoSuchElementException("존재하지 않는 도메인입니다.");
@@ -145,8 +141,7 @@ public class AdminService {
                     throw new IllegalStateException("활성 상태의 사용자에게만 도메인 소유권을 이전할 수 있습니다.");
                 }
 
-                boolean isSameOwner = target.getUser() != null
-                        && Objects.equals(target.getUser().getId(), newOwner.getId());
+                boolean isSameOwner = Objects.equals(target.getUser().getId(), newOwner.getId());
                 if (!isSameOwner && userDomainService.getOwnedDomainCount(newOwner.getId()) >= newOwner.getMaxDomains()) {
                     throw new IllegalStateException("새 소유자의 최대 도메인 한도를 초과했습니다.");
                 }
@@ -161,10 +156,6 @@ public class AdminService {
     }
 
     public void deleteDomainForce(Long domainId) {
-        if (domainId == null) {
-            throw new IllegalArgumentException("도메인 ID는 필수입니다.");
-        }
-
         UserDomain domain = userDomainService.getUserDomainById(domainId);
         if (domain == null) {
             throw new NoSuchElementException("존재하지 않는 도메인입니다.");
@@ -189,10 +180,6 @@ public class AdminService {
     }
 
     public boolean deleteEndsWithZone(DomainZone zone) {
-        if (zone == null) {
-            return false;
-        }
-
         List<UserDomain> userDomains = userDomainService.getDomainsByZone(zone);
         Map<String, String> domainLocks = new LinkedHashMap<>();
         try {

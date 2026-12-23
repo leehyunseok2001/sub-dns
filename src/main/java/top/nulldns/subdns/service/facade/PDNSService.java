@@ -104,13 +104,6 @@ public class PDNSService {
     }
 
     public void deleteSubRecord(User user, FullDomain fullDomain) {
-        if (user == null || user.getId() == null) {
-            throw new IllegalArgumentException("사용자 정보가 비어있습니다.");
-        }
-        if (fullDomain == null) {
-            throw new IllegalArgumentException("도메인 정보가 비어있습니다.");
-        }
-
         String userLockKey = LOCK_KEY_PREFIX + "user:" + user.getId();
         String userLockValue = lockService.lock(userLockKey);
 
@@ -139,19 +132,11 @@ public class PDNSService {
     // 도메인의 레코드 등록 (존재시 달라진 부분만 골라서 반영)
     public void syncRecords(FullDomain fullDomain, Map<RecordType, String> desiredRecords, Long userId) {
         // 요청 기본 조건 확인 (빈 요청 차단, CNAME과 다른 타입 동시 요청 차단)
-        if (fullDomain == null || desiredRecords == null || desiredRecords.isEmpty()) {
+        if (desiredRecords.isEmpty()) {
             throw new IllegalArgumentException("최소 1개 이상의 레코드를 선택해야 합니다.");
-        }
-        if (userId == null) {
-            throw new IllegalArgumentException("사용자 ID가 비어있습니다.");
         }
         if (desiredRecords.containsKey(RecordType.CNAME) && desiredRecords.size() > 1) {
             throw new IllegalArgumentException("CNAME 레코드는 다른 타입과 공존할 수 없습니다.");
-        }
-        for (Map.Entry<RecordType, String> entry : desiredRecords.entrySet()) {
-            if (entry.getKey() == null || entry.getValue() == null || entry.getValue().isBlank()) {
-                throw new IllegalArgumentException("옳바르지 않은 파라미터");
-            }
         }
 
         // 동시 요청 막으려고 유저 단위 락 먼저 잡음 (최대 도메인 수 초과 방지)
@@ -213,9 +198,7 @@ public class PDNSService {
                 Map<RecordType, DomainRecord> existingMap = new EnumMap<>(RecordType.class);
                 if (!isNewDomain) {
                     for (DomainRecord record : domainRecordService.getActiveRecordsByDomain(fullDomain)) {
-                        if (record.getRecordType() != null) {
-                            existingMap.put(record.getRecordType(), record);
-                        }
+                        existingMap.put(record.getRecordType(), record);
                     }
                 }
 
@@ -273,7 +256,7 @@ public class PDNSService {
                             }
                         }
                         if (!deletedRecords.isEmpty()) {
-                            this.restoreBackupRecords(user, existingDomainOpt.get(), deletedRecords);
+                            this.restoreBackupRecords(existingDomainOpt.get(), deletedRecords);
                         }
                         throw new RuntimeException("기존 레코드 삭제에 실패하여 레코드 변경을 중단했습니다.");
                     }
@@ -329,7 +312,7 @@ public class PDNSService {
                         try { userDomainService.deleteUserDomain(userDomain); } catch (Exception ignored) {}
                     }
                     if (backupDeleted != null && !backupDeleted.isEmpty()) {
-                        try { this.restoreBackupRecords(user, userDomain, backupDeleted); } catch (Exception ignored) {}
+                        try { this.restoreBackupRecords(userDomain, backupDeleted); } catch (Exception ignored) {}
                     }
                     throw e;
                 }
@@ -371,7 +354,7 @@ public class PDNSService {
                         // 아까 지웠던 레코드만 사라지고 도메인에 남은 레코드가 0개가 됐으면 지웠던 것 다시 복원
                         if (backupDeleted != null && !backupDeleted.isEmpty()
                                 && domainRecordService.getActiveRecordsByDomain(fullDomain).isEmpty()) {
-                            this.restoreBackupRecords(user, userDomain, backupDeleted);
+                            this.restoreBackupRecords(userDomain, backupDeleted);
                         }
                         throw new RuntimeException("PowerDNS 레코드 반영에 실패했습니다.");
                     }
@@ -390,14 +373,6 @@ public class PDNSService {
     }
 
     public void modifyPendingRecords(List<DomainRecord> domainRecords, Status status) {
-        if (domainRecords.isEmpty()) {
-            throw new IllegalArgumentException("추가하려는 도메인 레코드 목록이 비어있음");
-        }
-
-        if (!(status.equals(Status.ADD_PENDING) || status.equals(Status.DELETE_PENDING) || status.equals(Status.UPDATE_PENDING))) {
-            throw new IllegalArgumentException("옳바르지 않은 상태 파라미터 넘어옴");
-        }
-
         Action action = status.equals(Status.DELETE_PENDING) ? Action.DELETE : Action.REPLACE;
         Map<String, String> keyAndValues = new HashMap<>();
 
@@ -472,10 +447,7 @@ public class PDNSService {
      * @param domainRecords 삭제 대상 레코드 목록
      * @return List<DomainRecord> 삭제 성공한 레코드 목록
      */
-    public List<DomainRecord> deleteDomainRecords(List<DomainRecord> domainRecords) {
-        if (domainRecords == null || domainRecords.isEmpty()) {
-            return List.of();
-        }
+    private List<DomainRecord> deleteDomainRecords(List<DomainRecord> domainRecords) {
         domainRecordService.setDeletePending(domainRecords);
         List<DomainRecord> deleteSuccess = this.actionSubRecordsInPDNS(domainRecords, Action.DELETE);
         if (!deleteSuccess.isEmpty()) {
@@ -490,10 +462,6 @@ public class PDNSService {
      * @return List<UserDomain> 삭제 완료된 도메인 목록
      */
     public List<UserDomain> deleteUserDomains(List<UserDomain> userDomains) {
-        if (userDomains == null || userDomains.isEmpty()) {
-            return List.of();
-        }
-
         userDomainService.setDeletePending(userDomains);
 
         Map<UserDomain, List<DomainRecord>> recordsByDomain = new LinkedHashMap<>();
@@ -609,9 +577,6 @@ public class PDNSService {
      * @param zone 존 VO
      */
     public void createZone(DomainZone zone) {
-        if (zone == null) {
-            throw new IllegalArgumentException("존(zone)은 필수입니다.");
-        }
         String fqdn = zone.toFqdn();
 
         Map<String, Object> body = Map.of(
@@ -641,9 +606,6 @@ public class PDNSService {
      * @param zone 존 VO
      */
     public void deleteZone(DomainZone zone) {
-        if (zone == null) {
-            throw new IllegalArgumentException("존(zone)은 필수입니다.");
-        }
         restClient.delete()
                 .uri("zones/{zone}", zone.toFqdn())
                 .retrieve()
@@ -673,10 +635,6 @@ public class PDNSService {
      * @return List<DomainRecord> PDNS 반영 성공한 엔티티 리스트
      */
     private List<DomainRecord> actionSubRecordsInPDNS(List<DomainRecord> domainRecords, Action action) {
-        if (action == null) {
-            throw new IllegalArgumentException("Action cannot be null");
-        }
-
         // 성공한 엔티티만 담아서 반환함
         List<DomainRecord> successRecords = new ArrayList<>();
 
@@ -808,7 +766,7 @@ public class PDNSService {
     /**
      * CNAME 충돌 등으로 사전에 삭제되었던 기존 레코드들을 DB 및 PowerDNS에 원상 복구하는 메서드
      */
-    private void restoreBackupRecords(User user, UserDomain userDomain, List<DomainRecord> backupRecords) {
+    private void restoreBackupRecords(UserDomain userDomain, List<DomainRecord> backupRecords) {
         List<DomainRecord> restoredList = new ArrayList<>();
         for (DomainRecord backup : backupRecords) {
             DomainRecord restored = domainRecordService.createRecord(

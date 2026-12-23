@@ -463,17 +463,6 @@ class AdminServiceTest {
     }
 
     @Test
-    @DisplayName("deleteEndsWithZone: null 존 전달 시 부작용 없이 false를 반환한다")
-    void deleteEndsWithZone_NullZone_ReturnsFalseWithoutSideEffects() {
-        boolean result = adminService.deleteEndsWithZone(null);
-
-        assertThat(result).isFalse();
-        verify(userDomainService, never()).getDomainsByZone(any());
-        verify(pdnsService, never()).deleteZone(any());
-        verify(lockService, never()).lock(anyString());
-    }
-
-    @Test
     @DisplayName("단계18: checkSyncConsistency는 존 Apex SOA/NS를 제외하고 PDNS_ONLY/DB_ONLY/CONTENT_MISMATCH를 탐지한다")
     void checkSyncConsistency_DetectsMismatchesAndExcludesApex() {
         DomainZone zone = DomainZone.of("nulldns.top");

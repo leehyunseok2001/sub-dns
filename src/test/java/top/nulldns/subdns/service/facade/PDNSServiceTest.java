@@ -34,7 +34,6 @@ import top.nulldns.subdns.service.infra.LockService;
 
 import java.time.LocalDate;
 import java.util.EnumMap;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -546,27 +545,11 @@ class PDNSServiceTest {
     }
 
     @Test
-    @DisplayName("BUG-S2-03: syncRecords에 null 또는 blank 파라미터 전달 시 락 획득 전 IllegalArgumentException을 던진다")
-    void syncRecords_NullOrBlankParams_ThrowsIllegalArgumentException() {
+    @DisplayName("syncRecords: 빈 레코드 맵 전달 시 락 획득 전 IllegalArgumentException을 던진다")
+    void syncRecords_EmptyRecords_ThrowsIllegalArgumentException() {
         FullDomain validDomain = FullDomain.of("sub", "nulldns.top");
-        Map<RecordType, String> nullKeyMap = new HashMap<>();
-        nullKeyMap.put(null, "1.2.3.4");
-        Map<RecordType, String> nullValMap = new HashMap<>();
-        nullValMap.put(RecordType.A, null);
 
-        assertThatThrownBy(() -> pdnsService.syncRecords(null, Map.of(RecordType.A, "1.2.3.4"), 1L))
-                .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> pdnsService.syncRecords(validDomain, null, 1L))
-                .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> pdnsService.syncRecords(validDomain, Map.of(), 1L))
-                .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> pdnsService.syncRecords(validDomain, nullKeyMap, 1L))
-                .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> pdnsService.syncRecords(validDomain, nullValMap, 1L))
-                .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> pdnsService.syncRecords(validDomain, Map.of(RecordType.A, "   "), 1L))
-                .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> pdnsService.syncRecords(validDomain, Map.of(RecordType.A, "1.2.3.4"), null))
                 .isInstanceOf(IllegalArgumentException.class);
 
         verify(lockService, never()).lock(anyString());

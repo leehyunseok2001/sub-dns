@@ -8,7 +8,6 @@ import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import top.nulldns.subdns.common.vo.FullDomain;
-import top.nulldns.subdns.common.vo.RecordType;
 import top.nulldns.subdns.config.finalconfig.Status;
 import top.nulldns.subdns.entity.User;
 import top.nulldns.subdns.entity.UserDomain;
@@ -82,7 +81,6 @@ public class DomainController {
         model.addAttribute("subDomain", fullDomain.labelValue());
         model.addAttribute("zone", fullDomain.zoneValue());
         model.addAttribute("isNew", isNew);
-        model.addAttribute("recordTypes", RecordType.values());
         return "domainDetail";
     }
 }

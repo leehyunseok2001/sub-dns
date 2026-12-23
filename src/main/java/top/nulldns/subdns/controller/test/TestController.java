@@ -28,7 +28,6 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Random;
@@ -252,7 +251,7 @@ public class TestController {
                     RecordType initialType = initialRecord.getKey();
                     String initialContent = initialRecord.getValue();
 
-                    String sub = "chg-" + initialType.value().toLowerCase(Locale.ROOT) + "-" + generateRandomString(3);
+                    String sub = "chg-" + initialType.value() + "-" + generateRandomString(3);
                     FullDomain targetDomain = FullDomain.of(DomainLabel.of(sub), baseZone);
 
                     // 초기 레코드 생성
@@ -334,7 +333,7 @@ public class TestController {
                 List<FullDomain> pendingDomains = new ArrayList<>();
                 try {
                     for (Status status : pendingStatuses) {
-                        String sub = "pending-" + status.name().toLowerCase().split("_")[0] + "-" + generateRandomString(3);
+                        String sub = "pending-" + status.name().split("_")[0] + "-" + generateRandomString(3);
                         FullDomain pendingDomain = FullDomain.of(DomainLabel.of(sub), TEST_ZONE);
                         UserDomain domain = userDomainService.createUserDomain(
                                 testUser,
@@ -474,15 +473,13 @@ public class TestController {
             // 9. 회원 탈퇴
             if (runAll || steps.contains(9)) {
                 appendHeader(resultBuilder, "9. 사용자 및 데이터 완전 삭제 (회원 탈퇴)");
-                if (testUserId != null) {
-                    authService.deleteUserAndData(testUserId);
-                    try {
-                        userService.getUserById(testUserId);
-                        appendResult(resultBuilder, false, "사용자 삭제 실패 (데이터가 남아있음)");
-                    } catch (NoSuchElementException e) {
-                        appendResult(resultBuilder, true, "사용자 및 모든 도메인 데이터 삭제 성공");
-                        testUserId = null;
-                    }
+                authService.deleteUserAndData(testUserId);
+                try {
+                    userService.getUserById(testUserId);
+                    appendResult(resultBuilder, false, "사용자 삭제 실패 (데이터가 남아있음)");
+                } catch (NoSuchElementException e) {
+                    appendResult(resultBuilder, true, "사용자 및 모든 도메인 데이터 삭제 성공");
+                    testUserId = null;
                 }
             }
 
