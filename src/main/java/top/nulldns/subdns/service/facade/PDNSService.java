@@ -566,6 +566,44 @@ public class PDNSService {
         }
     }
 
+    // 관리자 정합성 점검용: 특정 존의 PowerDNS RRSet 목록 조회
+    public List<PDNSDto.ZoneRrset> getZoneRrsets(DomainZone zone) {
+        PDNSDto.ZoneDetail detail = restClient.get()
+                .uri("zones/{zone}", zone.toFqdn())
+                .retrieve()
+                .onStatus(HttpStatusCode::isError, (req, res) -> {
+                    String errorBody = readErrorBody(res);
+                    log.error("PowerDNS API 존 상세 조회 실패 [존: {}, 상태: {}]: {}", zone, res.getStatusCode(), errorBody);
+                    throw new IllegalStateException("PowerDNS API 존 조회 실패: " + res.getStatusCode());
+                })
+                .body(PDNSDto.ZoneDetail.class);
+
+        if (detail == null || detail.getRrsets() == null) {
+            return List.of();
+        }
+        return detail.getRrsets();
+    }
+
+    // 관리자 정합성 동기화용: DB 레코드를 PowerDNS에 REPLACE 재등록
+    public List<DomainRecord> replaceDomainRecordsInPDNS(List<DomainRecord> domainRecords) {
+        return this.actionSubRecordsInPDNS(domainRecords, Action.REPLACE);
+    }
+
+    // 관리자 정합성 동기화용: DB에 없는 PowerDNS 전용 레코드를 PowerDNS에서 직접 삭제
+    public void deleteRrsetFromPDNS(FullDomain fullDomain, RecordType recordType) {
+        PDNSDto.Rrset rrset = PDNSDto.Rrset.builder()
+                .name(fullDomain.toFqdn())
+                .type(recordType)
+                .changeType(Action.DELETE.name())
+                .build();
+        this.patchModifyRecord(List.of(rrset), fullDomain.zone());
+        try {
+            this.notifyZone(fullDomain.zone());
+        } catch (Exception e) {
+            log.warn("존 {} 에 대한 PDNS 전용 레코드 삭제 후 NOTIFY 전송 중 예외 발생: {}", fullDomain.zone(), e.toString());
+        }
+    }
+
     /**
      * 존 생성
      * @param zone 존 VO

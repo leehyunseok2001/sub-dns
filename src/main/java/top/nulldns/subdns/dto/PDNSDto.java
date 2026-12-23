@@ -56,6 +56,23 @@ public class PDNSDto {
         private String name;    // zone domain
     }
 
+    // PowerDNS Zone 상세 조회 응답 (정합성 점검용)
+    @Data
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public static class ZoneDetail {
+        private String name;
+        private List<ZoneRrset> rrsets;
+    }
+
+    @Data
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public static class ZoneRrset {
+        private String name;
+        private String type;
+        private Integer ttl;
+        private List<Record> records;
+    }
+
     @Data
     @Builder
     public static class CanAddSubDomainZones {

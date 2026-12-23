@@ -1,8 +1,51 @@
 const AdminApp = (() => {
+let lastSyncItems = [];
+
 document.addEventListener('DOMContentLoaded', () => {
+    bindAdminEvents();
     loadStats();
     searchUsers(); // Initial load
 });
+
+// CSP 준수를 위해 모든 관리자 UI 이벤트를 외부 JS에서 바인딩
+function bindAdminEvents() {
+    document.querySelectorAll('.tab-btn[data-tab]').forEach(btn => {
+        btn.addEventListener('click', () => showTab(btn.dataset.tab, btn));
+    });
+
+    document.getElementById('userSearchBtn')?.addEventListener('click', searchUsers);
+    document.getElementById('domainSearchBtn')?.addEventListener('click', () => searchDomains(0));
+    document.getElementById('domainSortSelect')?.addEventListener('change', () => searchDomains(0));
+    document.getElementById('zoneAddBtn')?.addEventListener('click', addZone);
+    document.getElementById('modalCancelBtn')?.addEventListener('click', closeModal);
+
+    document.getElementById('syncCheckBtn')?.addEventListener('click', checkSyncConsistency);
+    document.getElementById('syncImportAllBtn')?.addEventListener('click', () => {
+        const targets = lastSyncItems.filter(i => i.mismatchType === 'PDNS_ONLY');
+        executeSyncAction('/admin/sync/import-db', targets, '일괄 DB 귀속',
+            `PowerDNS에만 존재하는 ${targets.length}건의 레코드를 현재 관리자 계정으로 운영 DB에 등록하시겠습니까?`);
+    });
+    document.getElementById('syncDeletePdnsAllBtn')?.addEventListener('click', () => {
+        const targets = lastSyncItems.filter(i => i.mismatchType === 'PDNS_ONLY');
+        executeSyncAction('/admin/sync/delete-pdns', targets, '일괄 PowerDNS 삭제',
+            `PowerDNS에만 존재하는 ${targets.length}건의 레코드를 PowerDNS에서 즉시 삭제하시겠습니까?`);
+    });
+    document.getElementById('syncRecreateAllBtn')?.addEventListener('click', () => {
+        const targets = lastSyncItems.filter(i => i.mismatchType === 'DB_ONLY');
+        executeSyncAction('/admin/sync/recreate-pdns?claimByAdmin=false', targets, '일괄 PowerDNS 재등록',
+            `운영 DB에만 존재하는 ${targets.length}건의 레코드를 기존 소유자 그대로 PowerDNS에 재등록하시겠습니까?`);
+    });
+    document.getElementById('syncClaimRecreateAllBtn')?.addEventListener('click', () => {
+        const targets = lastSyncItems.filter(i => i.mismatchType === 'DB_ONLY');
+        executeSyncAction('/admin/sync/recreate-pdns?claimByAdmin=true', targets, '일괄 관리자 귀속 및 재등록',
+            `운영 DB에만 존재하는 ${targets.length}건의 도메인 소유권을 현재 관리자로 귀속하고 PowerDNS에 재등록하시겠습니까?`);
+    });
+    document.getElementById('syncDeleteAllBtn')?.addEventListener('click', () => {
+        const targets = lastSyncItems.filter(i => i.mismatchType === 'DB_ONLY');
+        executeSyncAction('/admin/sync/delete-db', targets, '일괄 DB 삭제',
+            `운영 DB에만 존재하는 ${targets.length}건의 레코드를 DB에서 삭제하시겠습니까? (남은 레코드가 없는 도메인도 함께 삭제됩니다)`);
+    });
+}
 
 // --- UI Utilities ---
 let loadingCount = 0;
@@ -95,6 +138,12 @@ function showTab(tabName, btnEl) {
 
     if (tabName === 'zones') loadZones();
     if (tabName === 'domains') searchDomains();
+    if (tabName === 'sync' && lastSyncItems.length === 0) {
+        const syncList = document.getElementById('syncList');
+        if (syncList && syncList.childElementCount === 0) {
+            setStatusMessage(syncList, '"정합성 점검 실행" 버튼을 눌러 PowerDNS와 운영 DB를 비교하세요.');
+        }
+    }
 }
 
 function setStatusMessage(container, text) {
@@ -530,11 +579,194 @@ async function deleteZone(zone) {
     });
 }
 
+// --- PowerDNS <-> DB Sync Consistency ---
+async function checkSyncConsistency() {
+    const list = document.getElementById('syncList');
+    const summary = document.getElementById('syncSummary');
+    setStatusMessage(list, 'PowerDNS와 운영 DB를 비교하는 중...');
+    if (summary) summary.classList.add('hidden');
+
+    try {
+        const report = await apiFetch('/admin/sync/check');
+        lastSyncItems = report.items || [];
+
+        if (summary) {
+            summary.textContent = `점검 존: ${report.checkedZones}개 | PDNS 전용: ${report.pdnsOnlyCount}건 | DB 전용: ${report.dbOnlyCount}건 | 값 불일치: ${report.contentMismatchCount}건`;
+            summary.classList.remove('hidden');
+        }
+
+        document.getElementById('syncImportAllBtn')?.classList.toggle('hidden', report.pdnsOnlyCount === 0);
+        document.getElementById('syncDeletePdnsAllBtn')?.classList.toggle('hidden', report.pdnsOnlyCount === 0);
+        document.getElementById('syncRecreateAllBtn')?.classList.toggle('hidden', report.dbOnlyCount === 0);
+        document.getElementById('syncClaimRecreateAllBtn')?.classList.toggle('hidden', report.dbOnlyCount === 0);
+        document.getElementById('syncDeleteAllBtn')?.classList.toggle('hidden', report.dbOnlyCount === 0);
+
+        if (lastSyncItems.length === 0) {
+            setStatusMessage(list, '불일치 항목이 없습니다. PowerDNS와 운영 DB가 일치합니다.');
+            return;
+        }
+
+        const fragment = document.createDocumentFragment();
+        lastSyncItems.forEach(item => {
+            const card = document.createElement('div');
+            card.className = 'admin-item';
+
+            const header = document.createElement('div');
+            header.className = 'admin-item-header';
+
+            const title = document.createElement('span');
+            title.className = 'admin-item-title';
+            title.textContent = `${item.fullDomain} (${item.recordType})`;
+
+            const badge = document.createElement('span');
+            badge.className = `badge ${item.mismatchType === 'PDNS_ONLY' ? 'badge-info' : (item.mismatchType === 'DB_ONLY' ? 'badge-banned' : 'badge-warn')}`;
+            badge.textContent = item.mismatchType === 'PDNS_ONLY'
+                ? 'PDNS 전용'
+                : (item.mismatchType === 'DB_ONLY' ? 'DB 전용' : '값 불일치');
+
+            header.appendChild(title);
+            header.appendChild(badge);
+
+            const detail = document.createElement('div');
+            detail.className = 'word-break-all admin-item-content-list';
+            if (item.mismatchType === 'PDNS_ONLY') {
+                detail.textContent = `PDNS 값: ${item.pdnsContent} (TTL: ${item.pdnsTtl ?? 3600})`;
+            } else if (item.mismatchType === 'DB_ONLY') {
+                detail.textContent = `DB 값: ${item.dbContent} (상태: ${item.dbStatus ?? '-'})`;
+            } else {
+                detail.textContent = `PDNS 값: ${item.pdnsContent} | DB 값: ${item.dbContent}`;
+            }
+
+            let meta = null;
+            if (item.mismatchType !== 'PDNS_ONLY') {
+                meta = document.createElement('div');
+                meta.className = 'admin-item-meta-list';
+                meta.textContent = `소유자 ID: ${item.ownerId ?? '-'} (${item.ownerProviderId ?? '-'})`;
+            }
+
+            const actions = document.createElement('div');
+            actions.className = 'admin-item-actions';
+
+            if (item.mismatchType === 'PDNS_ONLY' || item.mismatchType === 'CONTENT_MISMATCH') {
+                const importBtn = document.createElement('button');
+                importBtn.type = 'button';
+                importBtn.className = 'btn-admin';
+                importBtn.textContent = item.mismatchType === 'PDNS_ONLY' ? 'DB 귀속(관리자)' : 'PDNS 값으로 DB 갱신';
+                importBtn.addEventListener('click', () => executeSyncAction(
+                    '/admin/sync/import-db',
+                    [item],
+                    'DB 반영 확인',
+                    `'${item.fullDomain} (${item.recordType})' 레코드를 PDNS 기준으로 운영 DB에 반영하시겠습니까?`
+                ));
+                actions.appendChild(importBtn);
+            }
+
+            if (item.mismatchType === 'PDNS_ONLY') {
+                const deletePdnsBtn = document.createElement('button');
+                deletePdnsBtn.type = 'button';
+                deletePdnsBtn.className = 'btn-admin btn-cancel';
+                deletePdnsBtn.textContent = 'PDNS 삭제';
+                deletePdnsBtn.addEventListener('click', () => executeSyncAction(
+                    '/admin/sync/delete-pdns',
+                    [item],
+                    'PowerDNS 삭제 확인',
+                    `'${item.fullDomain} (${item.recordType})' 레코드를 PowerDNS에서 즉시 삭제하시겠습니까?`
+                ));
+                actions.appendChild(deletePdnsBtn);
+            }
+
+            if (item.mismatchType === 'DB_ONLY' || item.mismatchType === 'CONTENT_MISMATCH') {
+                const recreateBtn = document.createElement('button');
+                recreateBtn.type = 'button';
+                recreateBtn.className = 'btn-admin';
+                recreateBtn.textContent = item.mismatchType === 'DB_ONLY' ? 'PDNS 재등록(기존 소유자)' : 'PDNS 재등록';
+                recreateBtn.addEventListener('click', () => executeSyncAction(
+                    '/admin/sync/recreate-pdns?claimByAdmin=false',
+                    [item],
+                    'PowerDNS 재등록 확인',
+                    `'${item.fullDomain} (${item.recordType})' 레코드를 기존 소유자 그대로 PowerDNS에 재등록하시겠습니까?`
+                ));
+                actions.appendChild(recreateBtn);
+            }
+
+            if (item.mismatchType === 'DB_ONLY') {
+                const claimRecreateBtn = document.createElement('button');
+                claimRecreateBtn.type = 'button';
+                claimRecreateBtn.className = 'btn-admin';
+                claimRecreateBtn.textContent = '관리자 귀속+PDNS 재등록';
+                claimRecreateBtn.addEventListener('click', () => executeSyncAction(
+                    '/admin/sync/recreate-pdns?claimByAdmin=true',
+                    [item],
+                    '관리자 귀속 및 재등록 확인',
+                    `'${item.fullDomain}' 소유권을 현재 관리자로 이전하고 PowerDNS에 재등록하시겠습니까?`
+                ));
+                actions.appendChild(claimRecreateBtn);
+
+                const deleteBtn = document.createElement('button');
+                deleteBtn.type = 'button';
+                deleteBtn.className = 'btn-admin btn-cancel';
+                deleteBtn.textContent = 'DB 삭제';
+                deleteBtn.addEventListener('click', () => executeSyncAction(
+                    '/admin/sync/delete-db',
+                    [item],
+                    'DB 삭제 확인',
+                    `'${item.fullDomain} (${item.recordType})' 레코드를 운영 DB에서 삭제하시겠습니까?`
+                ));
+                actions.appendChild(deleteBtn);
+            }
+
+            card.appendChild(header);
+            card.appendChild(detail);
+            if (meta) card.appendChild(meta);
+            card.appendChild(actions);
+            fragment.appendChild(card);
+        });
+        list.replaceChildren(fragment);
+    } catch (e) {
+        setStatusMessage(list, '정합성 점검에 실패했습니다.');
+    }
+}
+
+function executeSyncAction(endpoint, targetItems, title, message) {
+    if (!targetItems || targetItems.length === 0) return;
+
+    openModal({
+        title,
+        message,
+        onConfirm: async () => {
+            try {
+                const payload = {
+                    items: targetItems.map(i => ({
+                        fullDomain: i.fullDomain,
+                        recordType: i.recordType,
+                        pdnsContent: i.pdnsContent,
+                        pdnsTtl: i.pdnsTtl,
+                        domainId: i.domainId,
+                        recordId: i.recordId
+                    }))
+                };
+                const result = await apiFetch(endpoint, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+                const summaryMsg = `총 ${result.total}건 중 성공 ${result.succeeded}건, 실패 ${result.failed}건`;
+                alert(result.failed > 0 && result.errors?.length
+                    ? `${summaryMsg}\n\n실패 내역:\n${result.errors.join('\n')}`
+                    : summaryMsg);
+                await checkSyncConsistency();
+                loadStats();
+            } catch (e) {}
+        }
+    });
+}
+
 return {
     showTab,
     searchUsers,
     searchDomains,
     addZone,
-    closeModal
+    closeModal,
+    checkSyncConsistency
 };
 })();

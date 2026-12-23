@@ -35,16 +35,17 @@
 
         <!-- Navigation Tabs -->
         <div class="admin-tabs">
-            <button class="tab-btn active" onclick="AdminApp.showTab('users', this)">사용자 관리</button>
-            <button class="tab-btn" onclick="AdminApp.showTab('domains', this)">도메인 관리</button>
-            <button class="tab-btn" onclick="AdminApp.showTab('zones', this)">존 관리</button>
+            <button type="button" class="tab-btn active" data-tab="users">사용자 관리</button>
+            <button type="button" class="tab-btn" data-tab="domains">도메인 관리</button>
+            <button type="button" class="tab-btn" data-tab="zones">존 관리</button>
+            <button type="button" class="tab-btn" data-tab="sync">정합성 점검</button>
         </div>
 
         <!-- User Management -->
         <div id="usersTab" class="tab-content">
             <div class="search-box">
                 <input type="text" id="userSearchInput" placeholder="사용자 ID 검색...">
-                <button onclick="AdminApp.searchUsers()">검색</button>
+                <button type="button" id="userSearchBtn">검색</button>
             </div>
             <div id="userList" class="list"></div>
         </div>
@@ -53,12 +54,12 @@
         <div id="domainsTab" class="tab-content hidden">
             <div class="search-box admin-search-box">
                 <input type="text" id="domainSearchInput" class="admin-search-input" placeholder="도메인 검색...">
-                <select id="domainSortSelect" onchange="AdminApp.searchDomains(0)">
+                <select id="domainSortSelect">
                     <option value="expiryDate,asc">만료일 오름차순</option>
                     <option value="expiryDate,desc">만료일 내림차순</option>
                     <option value="label,asc">도메인 오름차순</option>
                 </select>
-                <button onclick="AdminApp.searchDomains(0)">검색</button>
+                <button type="button" id="domainSearchBtn">검색</button>
             </div>
             <div id="domainList" class="list"></div>
             <div id="domainPagination" class="pagination"></div>
@@ -68,9 +69,25 @@
         <div id="zonesTab" class="tab-content hidden">
             <div class="search-box">
                 <input type="text" id="zoneAddInput" placeholder="새 존 이름 (예: example.com)">
-                <button onclick="AdminApp.addZone()">존 추가</button>
+                <button type="button" id="zoneAddBtn">존 추가</button>
             </div>
             <div id="zoneList" class="list"></div>
+        </div>
+
+        <!-- PowerDNS <-> DB Sync Consistency -->
+        <div id="syncTab" class="tab-content hidden">
+            <div class="sync-toolbar">
+                <button type="button" id="syncCheckBtn" class="btn-admin">정합성 점검 실행</button>
+                <div class="sync-bulk-actions">
+                    <button type="button" id="syncImportAllBtn" class="btn-admin hidden">PDNS 전용 일괄 DB 귀속</button>
+                    <button type="button" id="syncDeletePdnsAllBtn" class="btn-admin btn-cancel hidden">PDNS 전용 일괄 PDNS 삭제</button>
+                    <button type="button" id="syncRecreateAllBtn" class="btn-admin hidden">DB 전용 일괄 PDNS 재등록</button>
+                    <button type="button" id="syncClaimRecreateAllBtn" class="btn-admin hidden">DB 전용 일괄 관리자 귀속+재등록</button>
+                    <button type="button" id="syncDeleteAllBtn" class="btn-admin btn-cancel hidden">DB 전용 일괄 DB 삭제</button>
+                </div>
+            </div>
+            <div id="syncSummary" class="sync-summary hidden"></div>
+            <div id="syncList" class="list"></div>
         </div>
     </main>
 
@@ -81,8 +98,8 @@
             <p id="modalMessage"></p>
             <input type="text" id="modalInput" class="hidden" placeholder="입력하세요...">
             <div class="modal-actions">
-                <button id="modalConfirmBtn" class="btn-sm">확인</button>
-                <button id="modalCancelBtn" class="btn-sm btn-cancel" onclick="AdminApp.closeModal()">취소</button>
+                <button type="button" id="modalConfirmBtn" class="btn-sm">확인</button>
+                <button type="button" id="modalCancelBtn" class="btn-sm btn-cancel">취소</button>
             </div>
         </div>
     </div>

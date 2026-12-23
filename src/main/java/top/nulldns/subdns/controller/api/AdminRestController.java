@@ -1,5 +1,6 @@
 package top.nulldns.subdns.controller.api;
 
+import jakarta.servlet.http.HttpSession;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
@@ -9,10 +10,14 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import top.nulldns.subdns.common.vo.DomainZone;
+import top.nulldns.subdns.dto.AdminDomainDto;
+import top.nulldns.subdns.dto.AdminSyncDto;
+import top.nulldns.subdns.dto.AdminUserDto;
 import top.nulldns.subdns.service.facade.AdminService;
 
 import java.time.LocalDate;
@@ -21,9 +26,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Set;
-
-import top.nulldns.subdns.dto.AdminDomainDto;
-import top.nulldns.subdns.dto.AdminUserDto;
 
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -153,6 +155,40 @@ public class AdminRestController {
         }
 
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
+    }
+
+    // --- PowerDNS <-> 운영 DB 정합성 점검·동기화 ---
+    @GetMapping("/sync/check")
+    public ResponseEntity<AdminSyncDto.SyncReport> checkSyncConsistency() {
+        return ResponseEntity.ok(adminService.checkSyncConsistency());
+    }
+
+    @PostMapping("/sync/import-db")
+    public ResponseEntity<AdminSyncDto.SyncActionResult> importPdnsToDb(
+            @RequestBody AdminSyncDto.SyncActionRequest request, HttpSession session) {
+        Long adminUserId = (Long) session.getAttribute("userId");
+        return ResponseEntity.ok(adminService.importPdnsRecordsToDb(adminUserId, request.getItems()));
+    }
+
+    @PostMapping("/sync/recreate-pdns")
+    public ResponseEntity<AdminSyncDto.SyncActionResult> recreateDbInPdns(
+            @RequestBody AdminSyncDto.SyncActionRequest request,
+            @RequestParam(defaultValue = "false") boolean claimByAdmin,
+            HttpSession session) {
+        Long adminUserId = (Long) session.getAttribute("userId");
+        return ResponseEntity.ok(adminService.recreateDbRecordsInPdns(adminUserId, claimByAdmin, request.getItems()));
+    }
+
+    @PostMapping("/sync/delete-pdns")
+    public ResponseEntity<AdminSyncDto.SyncActionResult> deletePdnsOnly(
+            @RequestBody AdminSyncDto.SyncActionRequest request) {
+        return ResponseEntity.ok(adminService.deletePdnsOnlyRecords(request.getItems()));
+    }
+
+    @PostMapping("/sync/delete-db")
+    public ResponseEntity<AdminSyncDto.SyncActionResult> deleteDbOnly(
+            @RequestBody AdminSyncDto.SyncActionRequest request) {
+        return ResponseEntity.ok(adminService.deleteDbOnlyRecords(request.getItems()));
     }
 }
 

@@ -18,6 +18,7 @@ import top.nulldns.subdns.common.vo.RecordType;
 import top.nulldns.subdns.config.finalconfig.Status;
 import top.nulldns.subdns.config.finalconfig.UserStatus;
 import top.nulldns.subdns.dto.AdminDomainDto;
+import top.nulldns.subdns.dto.AdminSyncDto;
 import top.nulldns.subdns.dto.PDNSDto;
 import top.nulldns.subdns.entity.DomainRecord;
 import top.nulldns.subdns.entity.User;
@@ -33,11 +34,13 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
+import java.util.Optional;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.inOrder;
@@ -468,5 +471,128 @@ class AdminServiceTest {
         verify(userDomainService, never()).getDomainsByZone(any());
         verify(pdnsService, never()).deleteZone(any());
         verify(lockService, never()).lock(anyString());
+    }
+
+    @Test
+    @DisplayName("단계18: checkSyncConsistency는 존 Apex SOA/NS를 제외하고 PDNS_ONLY/DB_ONLY/CONTENT_MISMATCH를 탐지한다")
+    void checkSyncConsistency_DetectsMismatchesAndExcludesApex() {
+        DomainZone zone = DomainZone.of("nulldns.top");
+        when(pdnsService.getCachedZones()).thenReturn(Set.of(zone));
+
+        PDNSDto.ZoneRrset apexSoa = new PDNSDto.ZoneRrset();
+        apexSoa.setName("nulldns.top.");
+        apexSoa.setType("SOA");
+        apexSoa.setRecords(List.of(PDNSDto.Record.builder().content("ns1.nulldns.top. hostmaster.nulldns.top. 1 1 1 1 1").build()));
+
+        PDNSDto.ZoneRrset pdnsOnly = new PDNSDto.ZoneRrset();
+        pdnsOnly.setName("onlypdns.nulldns.top.");
+        pdnsOnly.setType("A");
+        pdnsOnly.setTtl(3600);
+        pdnsOnly.setRecords(List.of(PDNSDto.Record.builder().content("1.1.1.1").build()));
+
+        PDNSDto.ZoneRrset mismatch = new PDNSDto.ZoneRrset();
+        mismatch.setName("diff.nulldns.top.");
+        mismatch.setType("A");
+        mismatch.setTtl(3600);
+        mismatch.setRecords(List.of(PDNSDto.Record.builder().content("2.2.2.2").build()));
+
+        when(pdnsService.getZoneRrsets(zone)).thenReturn(List.of(apexSoa, pdnsOnly, mismatch));
+
+        User owner = User.builder().id(1L).providerId("gh-1").build();
+        UserDomain diffDomain = UserDomain.builder().id(10L).user(owner).label("diff").zone("nulldns.top").status(Status.ACTIVE).build();
+        UserDomain dbOnlyDomain = UserDomain.builder().id(11L).user(owner).label("onlydb").zone("nulldns.top").status(Status.ACTIVE).build();
+        when(userDomainService.getDomainsByZone(zone)).thenReturn(List.of(diffDomain, dbOnlyDomain));
+
+        DomainRecord diffRec = DomainRecord.builder().id(100L).userDomain(diffDomain).recordType(RecordType.A).content("9.9.9.9").status(Status.ACTIVE).build();
+        DomainRecord dbOnlyRec = DomainRecord.builder().id(101L).userDomain(dbOnlyDomain).recordType(RecordType.TXT).content("\"hello\"").status(Status.ACTIVE).build();
+        when(domainRecordRepository.findByUserDomainIdIn(List.of(10L, 11L))).thenReturn(List.of(diffRec, dbOnlyRec));
+
+        AdminSyncDto.SyncReport report = adminService.checkSyncConsistency();
+
+        assertThat(report.getCheckedZones()).isEqualTo(1);
+        assertThat(report.getPdnsOnlyCount()).isEqualTo(1);
+        assertThat(report.getDbOnlyCount()).isEqualTo(1);
+        assertThat(report.getContentMismatchCount()).isEqualTo(1);
+        assertThat(report.getItems()).hasSize(3);
+        assertThat(report.getItems().stream().filter(i -> "DB_ONLY".equals(i.getMismatchType())).findFirst().orElseThrow().getOwnerId())
+                .isEqualTo(1L);
+    }
+
+    @Test
+    @DisplayName("단계18: importPdnsRecordsToDb는 PDNS 전용 레코드를 관리자 계정으로 DB에 귀속한다")
+    void importPdnsRecordsToDb_CreatesDomainAndRecordUnderAdmin() {
+        User admin = User.builder().id(99L).status(UserStatus.ACTIVE).build();
+        FullDomain fd = FullDomain.of("orphan", "nulldns.top");
+        UserDomain createdDomain = UserDomain.builder().id(50L).user(admin).label("orphan").zone("nulldns.top").status(Status.ACTIVE).build();
+
+        when(pdnsService.getCachedZones()).thenReturn(Set.of(DomainZone.of("nulldns.top")));
+        when(userService.getUserById(99L)).thenReturn(admin);
+        when(lockService.lock("pdns:orphan.nulldns.top")).thenReturn("tok");
+        when(userDomainService.getUserDomain(fd)).thenReturn(Optional.empty());
+        when(userDomainService.createUserDomain(eq(admin), eq(fd), any(LocalDate.class), eq(Status.ACTIVE))).thenReturn(createdDomain);
+        when(domainRecordService.getRecord(createdDomain, RecordType.A)).thenReturn(Optional.empty());
+
+        AdminSyncDto.SyncActionItem item = new AdminSyncDto.SyncActionItem("orphan.nulldns.top", "A", "1.2.3.4", 3600, null, null);
+        AdminSyncDto.SyncActionResult result = adminService.importPdnsRecordsToDb(99L, List.of(item));
+
+        assertThat(result.getSucceeded()).isEqualTo(1);
+        assertThat(result.getFailed()).isEqualTo(0);
+        verify(domainRecordService).createRecord(createdDomain, RecordType.A, "1.2.3.4", 3600, Status.ACTIVE);
+        verify(lockService).unlock("pdns:orphan.nulldns.top", "tok");
+    }
+
+    @Test
+    @DisplayName("단계18: recreateDbRecordsInPdns는 claimByAdmin=true 시 관리자로 소유권 귀속 후 PowerDNS에 재등록한다")
+    void recreateDbRecordsInPdns_AppliesToPdnsAndActivates() {
+        User admin = User.builder().id(99L).status(UserStatus.ACTIVE).build();
+        UserDomain domain = UserDomain.builder().id(60L).label("dbonly").zone("nulldns.top").status(Status.ADD_PENDING).build();
+        DomainRecord record = DomainRecord.builder().id(600L).userDomain(domain).recordType(RecordType.A).content("3.3.3.3").status(Status.ADD_PENDING).build();
+
+        when(userService.getUserById(99L)).thenReturn(admin);
+        when(domainRecordRepository.findById(600L)).thenReturn(Optional.of(record));
+        when(lockService.lock("pdns:dbonly.nulldns.top")).thenReturn("tok");
+        when(pdnsService.replaceDomainRecordsInPDNS(List.of(record))).thenReturn(List.of(record));
+
+        AdminSyncDto.SyncActionItem item = new AdminSyncDto.SyncActionItem("dbonly.nulldns.top", "A", null, null, 60L, 600L);
+        AdminSyncDto.SyncActionResult result = adminService.recreateDbRecordsInPdns(99L, true, List.of(item));
+
+        assertThat(result.getSucceeded()).isEqualTo(1);
+        verify(userDomainService).transferOwnership(FullDomain.of("dbonly", "nulldns.top"), admin);
+        verify(domainRecordService).setStatusActive(List.of(record));
+        verify(userDomainService).setStatusActive(domain);
+        verify(lockService).unlock("pdns:dbonly.nulldns.top", "tok");
+    }
+
+    @Test
+    @DisplayName("단계18: deletePdnsOnlyRecords는 PowerDNS 전용 레코드를 도메인 락 안에서 직접 삭제한다")
+    void deletePdnsOnlyRecords_DeletesFromPdnsWithDomainLock() {
+        when(pdnsService.getCachedZones()).thenReturn(Set.of(DomainZone.of("nulldns.top")));
+        when(lockService.lock("pdns:ghost.nulldns.top")).thenReturn("tok");
+
+        AdminSyncDto.SyncActionItem item = new AdminSyncDto.SyncActionItem("ghost.nulldns.top", "A", "1.1.1.1", 3600, null, null);
+        AdminSyncDto.SyncActionResult result = adminService.deletePdnsOnlyRecords(List.of(item));
+
+        assertThat(result.getSucceeded()).isEqualTo(1);
+        verify(pdnsService).deleteRrsetFromPDNS(FullDomain.of("ghost", "nulldns.top"), RecordType.A);
+        verify(lockService).unlock("pdns:ghost.nulldns.top", "tok");
+    }
+
+    @Test
+    @DisplayName("단계18: deleteDbOnlyRecords는 레코드 삭제 후 남은 레코드가 없으면 UserDomain도 정리한다")
+    void deleteDbOnlyRecords_DeletesRecordAndOrphanDomain() {
+        UserDomain domain = UserDomain.builder().id(70L).label("stale").zone("nulldns.top").status(Status.ACTIVE).build();
+        DomainRecord record = DomainRecord.builder().id(700L).userDomain(domain).recordType(RecordType.A).content("4.4.4.4").status(Status.ACTIVE).build();
+
+        when(domainRecordRepository.findById(700L)).thenReturn(Optional.of(record));
+        when(lockService.lock("pdns:stale.nulldns.top")).thenReturn("tok");
+        when(domainRecordService.getRecordsByDomain(domain)).thenReturn(List.of());
+
+        AdminSyncDto.SyncActionItem item = new AdminSyncDto.SyncActionItem("stale.nulldns.top", "A", null, null, 70L, 700L);
+        AdminSyncDto.SyncActionResult result = adminService.deleteDbOnlyRecords(List.of(item));
+
+        assertThat(result.getSucceeded()).isEqualTo(1);
+        verify(domainRecordService).deleteRecords(List.of(record));
+        verify(userDomainService).deleteUserDomain(domain);
+        verify(lockService).unlock("pdns:stale.nulldns.top", "tok");
     }
 }

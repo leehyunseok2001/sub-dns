@@ -1246,4 +1246,29 @@ class PDNSServiceTest {
         verify(domainRecordService).setStatusActive(List.of(newAaaa));
         mockServer.verify();
     }
+
+    @Test
+    @DisplayName("단계18: getZoneRrsets는 PowerDNS 존 상세 응답의 rrsets 목록을 반환한다")
+    void getZoneRrsets_ReturnsRrsetsFromPdns() {
+        String body = """
+                {
+                  "name": "nulldns.top.",
+                  "rrsets": [
+                    {"name": "nulldns.top.", "type": "SOA", "ttl": 3600, "records": [{"content": "ns1.nulldns.top.", "disabled": false}]},
+                    {"name": "sub.nulldns.top.", "type": "A", "ttl": 3600, "records": [{"content": "1.2.3.4", "disabled": false}]}
+                  ]
+                }
+                """;
+        mockServer.expect(requestTo("http://mock-pdns:8081/api/v1/servers/localhost/zones/nulldns.top."))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess(body, org.springframework.http.MediaType.APPLICATION_JSON));
+
+        List<PDNSDto.ZoneRrset> rrsets = pdnsService.getZoneRrsets(DomainZone.of("nulldns.top"));
+
+        assertThat(rrsets).hasSize(2);
+        assertThat(rrsets.get(1).getName()).isEqualTo("sub.nulldns.top.");
+        assertThat(rrsets.get(1).getType()).isEqualTo("A");
+        assertThat(rrsets.get(1).getRecords().get(0).getContent()).isEqualTo("1.2.3.4");
+        mockServer.verify();
+    }
 }
