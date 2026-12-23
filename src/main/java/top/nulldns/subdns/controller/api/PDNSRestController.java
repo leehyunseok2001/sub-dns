@@ -102,7 +102,7 @@ public class PDNSRestController {
 
         try {
             pdnsService.deleteSubRecord(user, fullDomain);
-        } catch (NoSuchElementException e) {
+        } catch (NoSuchElementException | SecurityException e) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         } catch (ConcurrencyFailureException e) {
             return ResponseEntity.status(HttpStatus.CONFLICT).build();

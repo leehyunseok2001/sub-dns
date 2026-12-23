@@ -10,6 +10,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
@@ -30,6 +31,7 @@ import top.nulldns.subdns.service.infra.InstanceIdProvider;
 import top.nulldns.subdns.service.infra.LockService;
 import top.nulldns.subdns.util.PDNSRecordValidator;
 
+import java.time.Duration;
 import java.time.LocalDate;
 import java.util.*;
 
@@ -51,6 +53,8 @@ public class PDNSService {
     private final InstanceIdProvider instanceIdProvider;
 
     private static final String LOCK_KEY_PREFIX = "pdns:";
+    private static final Duration HTTP_CONNECT_TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration HTTP_READ_TIMEOUT = Duration.ofSeconds(10);
 
     private RestClient restClient;
 
@@ -62,7 +66,11 @@ public class PDNSService {
      */
     @PostConstruct
     private void init() {
+        SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
+        requestFactory.setConnectTimeout(HTTP_CONNECT_TIMEOUT);
+        requestFactory.setReadTimeout(HTTP_READ_TIMEOUT);
         this.restClient = restClientBuilder
+                .requestFactory(requestFactory)
                 .baseUrl(pdnsProperties.getUrl())
                 .defaultHeader("X-API-Key", pdnsProperties.getApiKey())
                 .build();

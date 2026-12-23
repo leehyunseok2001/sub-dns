@@ -7,6 +7,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.ConcurrencyFailureException;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import top.nulldns.subdns.common.vo.DomainZone;
@@ -20,6 +21,7 @@ import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.willThrow;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -147,12 +149,14 @@ class AdminRestControllerTest {
     }
 
     @Test
-    @DisplayName("예외 매핑: NoSuchElementException은 404, IllegalStateException은 409로 반환")
+    @DisplayName("예외 매핑: NoSuchElementException은 404, IllegalStateException·ConcurrencyFailureException은 409로 반환")
     void exceptionHandlers_Map404And409() throws Exception {
         willThrow(new NoSuchElementException("존재하지 않는 도메인입니다."))
                 .given(adminService).transferDomainOwnership(999L, 2L);
         willThrow(new IllegalStateException("관리자 계정은 정지할 수 없습니다."))
                 .given(adminService).setUserBanned(1L, true);
+        willThrow(new ConcurrencyFailureException("해당 LOCK은 이미 작업중 ..."))
+                .given(adminService).deleteDomainForce(10L);
 
         mockMvc.perform(post("/admin/domains/999/transfer").param("newUserId", "2"))
                 .andExpect(status().isNotFound())
@@ -161,5 +165,9 @@ class AdminRestControllerTest {
         mockMvc.perform(post("/admin/users/1/ban").param("banned", "true"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.message").value("관리자 계정은 정지할 수 없습니다."));
+
+        mockMvc.perform(delete("/admin/domains/10"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value("해당 LOCK은 이미 작업중 ..."));
     }
 }

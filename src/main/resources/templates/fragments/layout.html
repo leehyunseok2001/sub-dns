@@ -23,7 +23,7 @@
           href="../../static/ObS/assets/favicon-180.png" th:href="|${staticUrl}assets/favicon-180.png|">
 
     <!-- stylesheet -->
-    <link rel="stylesheet" href="../../static/ObS/css/style.css" th:href="|${staticUrl}css/style.css|">
+    <link rel="stylesheet" href="../../static/ObS/css/style.css" th:href="|${staticUrl}css/style.css?v=${appVersion}|">
 
     <!-- google ads -->
     <script th:if="${showAds}" async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-3480088971158917"
@@ -112,7 +112,7 @@
 </div>
 
 <div th:fragment="scripts">
-    <script src="../../static/ObS/js/script.js" th:src="|${staticUrl}js/script.js|"></script>
+    <script src="../../static/ObS/js/script.js" th:src="|${staticUrl}js/script.js?v=${appVersion}|"></script>
 </div>
 </body>
 </html>

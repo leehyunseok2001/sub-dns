@@ -3,6 +3,7 @@ package top.nulldns.subdns.controller.api;
 import jakarta.servlet.http.HttpSession;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.ConcurrencyFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -62,9 +63,9 @@ public class AdminRestController {
         return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("message", message));
     }
 
-    // 상태 충돌(정지 불가·한도 초과 등) 시 409 응답 반환
-    @ExceptionHandler(IllegalStateException.class)
-    public ResponseEntity<Map<String, String>> handleIllegalState(IllegalStateException e) {
+    // 상태 충돌(정지 불가·한도 초과·락 경합 등) 시 409 응답 반환
+    @ExceptionHandler({IllegalStateException.class, ConcurrencyFailureException.class})
+    public ResponseEntity<Map<String, String>> handleConflict(RuntimeException e) {
         String message = (e.getMessage() != null && !e.getMessage().isBlank())
                 ? e.getMessage()
                 : "현재 상태에서는 요청을 처리할 수 없습니다.";

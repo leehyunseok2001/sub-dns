@@ -5,6 +5,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.context.annotation.Profile;
 import org.springframework.mock.web.MockFilterChain;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
@@ -60,8 +61,12 @@ class SecurityConfigTest {
     }
 
     @Test
-    @DisplayName("단계20: TestController /test/execute는 POST만 허용하고 GET 요청은 405로 차단한다")
+    @DisplayName("단계20: TestController는 !prod 프로필로 제한되고 /test/execute는 POST만 허용한다")
     void testController_ExecuteRequiresPostAndRejectsGet() throws Exception {
+        Profile profile = TestController.class.getAnnotation(Profile.class);
+        assertThat(profile).isNotNull();
+        assertThat(profile.value()).containsExactly("!prod");
+
         Method executeMethod = TestController.class.getDeclaredMethod("executeTests",
                 jakarta.servlet.http.HttpSession.class, java.util.List.class);
         assertThat(executeMethod.isAnnotationPresent(PostMapping.class)).isTrue();
