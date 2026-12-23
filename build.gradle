@@ -47,8 +47,9 @@ dependencies {
     testImplementation 'org.springframework.security:spring-security-test'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 
-    // 개발용
-    implementation 'com.h2database:h2'
+    // 개발·테스트 전용 (운영 bootJar 제외)
+    developmentOnly 'com.h2database:h2'
+    testRuntimeOnly 'com.h2database:h2'
     developmentOnly 'org.springframework.boot:spring-boot-devtools'
 }
 

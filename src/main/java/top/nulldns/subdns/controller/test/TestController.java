@@ -5,6 +5,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Controller;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseBody;
 import top.nulldns.subdns.SubDNSScheduler;
@@ -88,12 +89,20 @@ public class TestController {
         html.append("<div id=\"testResult\"></div>");
 
         html.append("<script>");
+        html.append("function getCsrfToken() {");
+        html.append("  const match = document.cookie.match(/(^| )XSRF-TOKEN=([^;]+)/);");
+        html.append("  return match ? decodeURIComponent(match[2]) : '';");
+        html.append("}");
         html.append("function runTests() {");
         html.append("  document.getElementById('loadingIndicator').style.display = 'block';");
         html.append("  document.getElementById('testResult').innerHTML = '';");
         html.append("  const formData = new FormData(document.getElementById('testForm'));");
         html.append("  const searchParams = new URLSearchParams(formData);");
-        html.append("  fetch('/test/execute?' + searchParams.toString())");
+        html.append("  fetch('/test/execute', {");
+        html.append("    method: 'POST',");
+        html.append("    headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-XSRF-TOKEN': getCsrfToken() },");
+        html.append("    body: searchParams.toString()");
+        html.append("  })");
         html.append("    .then(r => r.text())");
         html.append("    .then(html => {");
         html.append("      document.getElementById('loadingIndicator').style.display = 'none';");
@@ -115,7 +124,7 @@ public class TestController {
         return html.toString();
     }
 
-    @GetMapping("/test/execute")
+    @PostMapping("/test/execute")
     @ResponseBody
     public String executeTests(HttpSession session, @RequestParam(required = false) List<Integer> steps) {
         boolean runAll = steps == null || steps.isEmpty();
