@@ -42,12 +42,13 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.willThrow;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -257,7 +258,7 @@ class PDNSRestControllerTest {
         given(userDomainService.isOwnerOfDomain(user, FullDomain.of("sub", "nulldns.top"))).willReturn(true);
 
         List<SubDomainDto> records = List.of(
-                new SubDomainDto("sub.nulldns.top", RecordType.A, "1.2.3.4")
+                new SubDomainDto("sub.nulldns.top", RecordType.A, "1.2.3.4", 3600, Status.ACTIVE)
         );
         given(domainRecordService.getRecordDTOs(FullDomain.of("sub", "nulldns.top"))).willReturn(records);
 
@@ -266,7 +267,9 @@ class PDNSRestControllerTest {
                 .andExpect(jsonPath("$.length()").value(1))
                 .andExpect(jsonPath("$[0].fullDomain").value("sub.nulldns.top"))
                 .andExpect(jsonPath("$[0].type").value("A"))
-                .andExpect(jsonPath("$[0].content").value("1.2.3.4"));
+                .andExpect(jsonPath("$[0].content").value("1.2.3.4"))
+                .andExpect(jsonPath("$[0].ttl").value(3600))
+                .andExpect(jsonPath("$[0].status").value("ACTIVE"));
     }
 
     @Test
@@ -390,71 +393,62 @@ class PDNSRestControllerTest {
     }
 
     @Test
-    @DisplayName("addRecord: 미로그인 시 401 반환")
-    void addRecord_NotLoggedIn_ReturnsUnauthorized() throws Exception {
-        PDNSDto.AddRecordRequest request = new PDNSDto.AddRecordRequest();
+    @DisplayName("syncRecords: 미로그인 시 401 반환")
+    void syncRecords_NotLoggedIn_ReturnsUnauthorized() throws Exception {
+        PDNSDto.RecordItem item = new PDNSDto.RecordItem();
+        item.setType("A");
+        item.setContent("1.1.1.1");
+        PDNSDto.SyncRecordsRequest request = new PDNSDto.SyncRecordsRequest();
         request.setSubDomain("myhost");
         request.setZone("nulldns.top");
-        request.setType("A");
-        request.setContent("1.1.1.1");
+        request.setRecords(List.of(item));
 
-        mockMvc.perform(post("/api/add-record")
+        mockMvc.perform(put("/api/records")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isUnauthorized());
     }
 
     @Test
-    @DisplayName("addRecord: 정상 등록 시 201 Created 반환")
-    void addRecord_LoggedIn_ReturnsCreated() throws Exception {
+    @DisplayName("syncRecords: 소문자·공백 포함 타입도 RecordType으로 정규화되어 200 OK 반환")
+    void syncRecords_LowercaseAndTrimmedType_ReturnsOk() throws Exception {
         MockHttpSession session = createLoggedInSession(1L);
-        PDNSDto.AddRecordRequest request = new PDNSDto.AddRecordRequest();
+        PDNSDto.RecordItem item = new PDNSDto.RecordItem();
+        item.setType(" a ");
+        item.setContent("1.1.1.1");
+        PDNSDto.SyncRecordsRequest request = new PDNSDto.SyncRecordsRequest();
         request.setSubDomain("myhost");
         request.setZone("nulldns.top");
-        request.setType("A");
-        request.setContent("1.1.1.1");
+        request.setRecords(List.of(item));
 
-        mockMvc.perform(post("/api/add-record")
+        mockMvc.perform(put("/api/records")
                         .session(session)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(request)))
-                .andExpect(status().isCreated());
+                .andExpect(status().isOk());
 
-        verify(pdnsService).addRecord(FullDomain.of("myhost", "nulldns.top"), RecordType.A, "1.1.1.1", 1L);
+        verify(pdnsService).syncRecords(
+                eq(FullDomain.of("myhost", "nulldns.top")),
+                eq(java.util.Map.of(RecordType.A, "1.1.1.1")),
+                eq(1L)
+        );
     }
 
     @Test
-    @DisplayName("addRecord: 소문자·공백 포함 타입도 RecordType으로 정규화되어 201 Created 반환")
-    void addRecord_LowercaseAndTrimmedType_ReturnsCreated() throws Exception {
-        MockHttpSession session = createLoggedInSession(1L);
-        PDNSDto.AddRecordRequest request = new PDNSDto.AddRecordRequest();
-        request.setSubDomain("myhost");
-        request.setZone("nulldns.top");
-        request.setType(" a ");
-        request.setContent("1.1.1.1");
-
-        mockMvc.perform(post("/api/add-record")
-                        .session(session)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(request)))
-                .andExpect(status().isCreated());
-
-        verify(pdnsService).addRecord(FullDomain.of("myhost", "nulldns.top"), RecordType.A, "1.1.1.1", 1L);
-    }
-
-    @Test
-    @DisplayName("addRecord: 미지원·공백·null 타입 요청 시 서비스 미호출 및 400 Bad Request 반환")
-    void addRecord_InvalidRecordType_ReturnsBadRequest() throws Exception {
+    @DisplayName("syncRecords: 미지원·공백·null 타입 요청 시 서비스 미호출 및 400 Bad Request 반환")
+    void syncRecords_InvalidRecordType_ReturnsBadRequest() throws Exception {
         MockHttpSession session = createLoggedInSession(1L);
 
         for (String invalidType : new String[]{"MX", "   ", null}) {
-            PDNSDto.AddRecordRequest request = new PDNSDto.AddRecordRequest();
+            PDNSDto.RecordItem item = new PDNSDto.RecordItem();
+            item.setType(invalidType);
+            item.setContent("1.1.1.1");
+            PDNSDto.SyncRecordsRequest request = new PDNSDto.SyncRecordsRequest();
             request.setSubDomain("myhost");
             request.setZone("nulldns.top");
-            request.setType(invalidType);
-            request.setContent("1.1.1.1");
+            request.setRecords(List.of(item));
 
-            mockMvc.perform(post("/api/add-record")
+            mockMvc.perform(put("/api/records")
                             .session(session)
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(objectMapper.writeValueAsString(request)))
@@ -465,16 +459,18 @@ class PDNSRestControllerTest {
     }
 
     @Test
-    @DisplayName("addRecord: 유효하지 않은 라벨/존 요청 시 400 Bad Request 반환")
-    void addRecord_InvalidDomain_ReturnsBadRequest() throws Exception {
+    @DisplayName("syncRecords: 유효하지 않은 라벨/존 요청 시 400 Bad Request 반환")
+    void syncRecords_InvalidDomain_ReturnsBadRequest() throws Exception {
         MockHttpSession session = createLoggedInSession(1L);
-        PDNSDto.AddRecordRequest request = new PDNSDto.AddRecordRequest();
+        PDNSDto.RecordItem item = new PDNSDto.RecordItem();
+        item.setType("A");
+        item.setContent("1.1.1.1");
+        PDNSDto.SyncRecordsRequest request = new PDNSDto.SyncRecordsRequest();
         request.setSubDomain("bad..label");
         request.setZone("nulldns.top");
-        request.setType("A");
-        request.setContent("1.1.1.1");
+        request.setRecords(List.of(item));
 
-        mockMvc.perform(post("/api/add-record")
+        mockMvc.perform(put("/api/records")
                         .session(session)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(request)))
@@ -532,19 +528,24 @@ class PDNSRestControllerTest {
     }
 
     @Test
-    @DisplayName("addRecord: 분산 락 경합(ConcurrencyFailureException) 시 409 Conflict 반환")
-    void addRecord_ConcurrencyFailure_ReturnsConflict() throws Exception {
+    @DisplayName("syncRecords: 분산 락 경합(ConcurrencyFailureException) 시 409 Conflict 반환")
+    void syncRecords_ConcurrencyFailure_ReturnsConflict() throws Exception {
         MockHttpSession session = createLoggedInSession(1L);
-        PDNSDto.AddRecordRequest request = new PDNSDto.AddRecordRequest();
+        PDNSDto.RecordItem item = new PDNSDto.RecordItem();
+        item.setType("A");
+        item.setContent("1.1.1.1");
+        PDNSDto.SyncRecordsRequest request = new PDNSDto.SyncRecordsRequest();
         request.setSubDomain("myhost");
         request.setZone("nulldns.top");
-        request.setType("A");
-        request.setContent("1.1.1.1");
+        request.setRecords(List.of(item));
 
         willThrow(new ConcurrencyFailureException("lock"))
-                .given(pdnsService).addRecord(FullDomain.of("myhost", "nulldns.top"), RecordType.A, "1.1.1.1", 1L);
+                .given(pdnsService).syncRecords(
+                        eq(FullDomain.of("myhost", "nulldns.top")),
+                        eq(java.util.Map.of(RecordType.A, "1.1.1.1")),
+                        eq(1L));
 
-        mockMvc.perform(post("/api/add-record")
+        mockMvc.perform(put("/api/records")
                         .session(session)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(request)))
@@ -565,7 +566,8 @@ class PDNSRestControllerTest {
         mockMvc.perform(get("/api/my-domains").session(session))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(1))
-                .andExpect(jsonPath("$[0].subDomain").value("active1"));
+                .andExpect(jsonPath("$[0].subDomain").value("active1"))
+                .andExpect(jsonPath("$[0].status").value("ACTIVE"));
     }
 
     @Test
@@ -580,5 +582,85 @@ class PDNSRestControllerTest {
 
         mockMvc.perform(get("/api/my-domains").session(session))
                 .andExpect(status().isNotFound());
+    }
+
+    @Test
+    @DisplayName("syncRecords: 정상 일괄 동기화 요청 시 200 반환")
+    void syncRecords_Success_ReturnsOk() throws Exception {
+        MockHttpSession session = createLoggedInSession(1L);
+        PDNSDto.RecordItem aItem = new PDNSDto.RecordItem();
+        aItem.setType("A");
+        aItem.setContent("1.2.3.4");
+        PDNSDto.RecordItem txtItem = new PDNSDto.RecordItem();
+        txtItem.setType("TXT");
+        txtItem.setContent("\"hello\"");
+
+        PDNSDto.SyncRecordsRequest request = new PDNSDto.SyncRecordsRequest();
+        request.setSubDomain("sub");
+        request.setZone("nulldns.top");
+        request.setRecords(List.of(aItem, txtItem));
+
+        mockMvc.perform(put("/api/records")
+                        .session(session)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isOk());
+
+        verify(pdnsService).syncRecords(
+                eq(FullDomain.of("sub", "nulldns.top")),
+                eq(java.util.Map.of(RecordType.A, "1.2.3.4", RecordType.TXT, "\"hello\"")),
+                eq(1L)
+        );
+    }
+
+    @Test
+    @DisplayName("syncRecords: 중복 타입이 포함되면 400 반환")
+    void syncRecords_DuplicateType_ReturnsBadRequest() throws Exception {
+        MockHttpSession session = createLoggedInSession(1L);
+        PDNSDto.RecordItem item1 = new PDNSDto.RecordItem();
+        item1.setType("A");
+        item1.setContent("1.1.1.1");
+        PDNSDto.RecordItem item2 = new PDNSDto.RecordItem();
+        item2.setType("A");
+        item2.setContent("2.2.2.2");
+
+        PDNSDto.SyncRecordsRequest request = new PDNSDto.SyncRecordsRequest();
+        request.setSubDomain("sub");
+        request.setZone("nulldns.top");
+        request.setRecords(List.of(item1, item2));
+
+        mockMvc.perform(put("/api/records")
+                        .session(session)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isBadRequest());
+
+        verify(pdnsService, never()).syncRecords(any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("syncRecords: CNAME과 다른 타입이 함께 들어오면 400 반환")
+    void syncRecords_CnameWithOtherType_ReturnsBadRequest() throws Exception {
+        MockHttpSession session = createLoggedInSession(1L);
+        PDNSDto.RecordItem item1 = new PDNSDto.RecordItem();
+        item1.setType("CNAME");
+        item1.setContent("target.example.com");
+        PDNSDto.RecordItem item2 = new PDNSDto.RecordItem();
+        item2.setType("A");
+        item2.setContent("1.1.1.1");
+
+        PDNSDto.SyncRecordsRequest request = new PDNSDto.SyncRecordsRequest();
+        request.setSubDomain("sub");
+        request.setZone("nulldns.top");
+        request.setRecords(List.of(item1, item2));
+
+        willThrow(new IllegalArgumentException("CNAME 레코드는 다른 타입과 공존할 수 없습니다."))
+                .given(pdnsService).syncRecords(any(), any(), eq(1L));
+
+        mockMvc.perform(put("/api/records")
+                        .session(session)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isBadRequest());
     }
 }

@@ -336,8 +336,8 @@ class DomainRecordServiceTest {
     void getRecordDTOs_ReturnsDtoList() {
         // given
         List<DomainRecord> list = List.of(
-                DomainRecord.builder().id(1L).recordType(RecordType.A).content("1.2.3.4").build(),
-                DomainRecord.builder().id(2L).recordType(RecordType.CNAME).content("target.com.").build()
+                DomainRecord.builder().id(1L).recordType(RecordType.A).content("1.2.3.4").ttl(3600).status(Status.ACTIVE).build(),
+                DomainRecord.builder().id(2L).recordType(RecordType.CNAME).content("target.com.").ttl(600).status(Status.ADD_PENDING).build()
         );
         given(domainRecordRepository.findByUserDomain_LabelAndUserDomain_ZoneAndStatusNot("myhost", "nulldns.top", Status.DELETE_PENDING))
                 .willReturn(list);
@@ -351,9 +351,13 @@ class DomainRecordServiceTest {
         assertThat(dtos.get(0).fullDomain()).isEqualTo("myhost.nulldns.top");
         assertThat(dtos.get(0).type()).isEqualTo(RecordType.A);
         assertThat(dtos.get(0).content()).isEqualTo("1.2.3.4");
+        assertThat(dtos.get(0).ttl()).isEqualTo(3600);
+        assertThat(dtos.get(0).status()).isEqualTo(Status.ACTIVE);
         assertThat(dtos.get(1).fullDomain()).isEqualTo("myhost.nulldns.top");
         assertThat(dtos.get(1).type()).isEqualTo(RecordType.CNAME);
         assertThat(dtos.get(1).content()).isEqualTo("target.com.");
+        assertThat(dtos.get(1).ttl()).isEqualTo(600);
+        assertThat(dtos.get(1).status()).isEqualTo(Status.ADD_PENDING);
     }
 
     @Test

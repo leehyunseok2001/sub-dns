@@ -10,20 +10,62 @@
 
     <main id="content">
         <h2 id="domainTitle" th:text="${isNew} ? |신규 도메인 등록 (${subDomain}.${zone})| : |도메인 상세 설정 (${subDomain}.${zone})|">도메인 상세</h2>
-        <div class="form-group">
-            <label>레코드 타입</label>
-            <select id="recordType" onchange="onRecordTypeChange()">
-                <option th:each="type : ${recordTypes}"
-                        th:value="${type.value()}"
-                        th:text="|${type.value()} (${type.description()})|">A (IPv4 주소)</option>
-            </select>
-        </div>
-        <div class="form-group">
-            <label>값</label>
-            <input type="text" id="recordValue" placeholder="예: 192.168.1.1">
+        <div class="record-form-hint">
+            사용할 레코드 타입을 체크하고 값을 입력하세요. 체크 해제된 레코드는 저장 시 삭제됩니다.<br>
+            <strong>CNAME</strong>은 다른 타입(A, AAAA, TXT)과 함께 선택할 수 없습니다.
         </div>
 
-        <button id="saveBtn" onclick="submitRegistration()" th:text="${isNew} ? '등록 완료' : '수정 완료'">등록 완료</button>
+        <div class="record-card" data-record-card="A">
+            <div class="record-card-head">
+                <label class="record-toggle">
+                    <input type="checkbox" data-record-type="A">
+                    <span class="record-type-badge">A</span>
+                    <span class="record-desc">IPv4 주소</span>
+                </label>
+                <span class="record-status-badge hidden" data-record-status="A"></span>
+            </div>
+            <input type="text" data-record-input="A" placeholder="예: 192.168.1.1" disabled>
+        </div>
+
+        <div class="record-card" data-record-card="AAAA">
+            <div class="record-card-head">
+                <label class="record-toggle">
+                    <input type="checkbox" data-record-type="AAAA">
+                    <span class="record-type-badge">AAAA</span>
+                    <span class="record-desc">IPv6 주소</span>
+                </label>
+                <span class="record-status-badge hidden" data-record-status="AAAA"></span>
+            </div>
+            <input type="text" data-record-input="AAAA" placeholder="예: 2001:db8::1" disabled>
+        </div>
+
+        <div class="record-card" data-record-card="TXT">
+            <div class="record-card-head">
+                <label class="record-toggle">
+                    <input type="checkbox" data-record-type="TXT">
+                    <span class="record-type-badge">TXT</span>
+                    <span class="record-desc">텍스트 레코드</span>
+                </label>
+                <span class="record-status-badge hidden" data-record-status="TXT"></span>
+            </div>
+            <input type="text" data-record-input="TXT" placeholder='예: "v=spf1 include:_spf.google.com ~all"' disabled>
+        </div>
+
+        <div class="record-divider">또는 단독 사용 (CNAME 선택 시 위 항목 자동 해제)</div>
+
+        <div class="record-card" data-record-card="CNAME">
+            <div class="record-card-head">
+                <label class="record-toggle">
+                    <input type="checkbox" data-record-type="CNAME">
+                    <span class="record-type-badge">CNAME</span>
+                    <span class="record-desc">도메인 별칭 (단독 사용 전용)</span>
+                </label>
+                <span class="record-status-badge hidden" data-record-status="CNAME"></span>
+            </div>
+            <input type="text" data-record-input="CNAME" placeholder="예: nulldns.top" disabled>
+        </div>
+
+        <button id="saveBtn" onclick="submitRegistration()" th:text="${isNew} ? '등록 완료' : '저장 완료'">저장 완료</button>
         <button class="btn-cancel" th:if="${!isNew}" onclick="deleteDomain()">도메인 삭제</button>
         <button class="btn-cancel" onclick="location.href='/domains'">취소</button>
     </main>

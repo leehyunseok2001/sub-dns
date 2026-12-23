@@ -7,15 +7,7 @@ import org.springframework.dao.ConcurrencyFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.web.bind.annotation.DeleteMapping;
-import org.springframework.web.bind.annotation.ExceptionHandler;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PatchMapping;
-import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.*;
 import top.nulldns.subdns.common.vo.DomainLabel;
 import top.nulldns.subdns.common.vo.DomainZone;
 import top.nulldns.subdns.common.vo.FullDomain;
@@ -25,7 +17,6 @@ import top.nulldns.subdns.dto.HaveDomainsDto;
 import top.nulldns.subdns.dto.PDNSDto;
 import top.nulldns.subdns.dto.SubDomainDto;
 import top.nulldns.subdns.entity.User;
-import top.nulldns.subdns.entity.UserDomain;
 import top.nulldns.subdns.service.domain.CheckAdminService;
 import top.nulldns.subdns.service.domain.DomainRecordService;
 import top.nulldns.subdns.service.domain.UserDomainService;
@@ -33,12 +24,7 @@ import top.nulldns.subdns.service.domain.UserService;
 import top.nulldns.subdns.service.facade.PDNSService;
 import top.nulldns.subdns.util.PDNSRecordValidator;
 
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.List;
-import java.util.Locale;
-import java.util.NoSuchElementException;
-import java.util.Set;
+import java.util.*;
 
 @RestController
 @RequiredArgsConstructor
@@ -128,6 +114,49 @@ public class PDNSRestController {
         return ResponseEntity.status(HttpStatus.NO_CONTENT).build();
     }
 
+    // 도메인 레코드 일괄 동기화
+    @PutMapping("/records")
+    public ResponseEntity<Void> syncRecords(@RequestBody PDNSDto.SyncRecordsRequest request, HttpSession session) {
+        if (!isLoggedIn(session)) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        if (request == null || request.getRecords() == null || request.getRecords().isEmpty()) {
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST).build();
+        }
+
+        Long userId = (Long) session.getAttribute("userId");
+
+        try {
+            FullDomain fullDomain = FullDomain.of(request.getSubDomain(), request.getZone());
+            Map<RecordType, String> desiredRecords = new EnumMap<>(RecordType.class);
+
+            for (PDNSDto.RecordItem item : request.getRecords()) {
+                if (item == null || item.getContent() == null || item.getContent().isBlank()) {
+                    return ResponseEntity.status(HttpStatus.BAD_REQUEST).build();
+                }
+                RecordType recordType = RecordType.of(item.getType());
+                if (desiredRecords.putIfAbsent(recordType, item.getContent()) != null) {
+                    return ResponseEntity.status(HttpStatus.BAD_REQUEST).build();
+                }
+            }
+
+            pdnsService.syncRecords(fullDomain, desiredRecords, userId);
+        } catch (NoSuchElementException e) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).build();
+        } catch (IllegalStateException | ConcurrencyFailureException e) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).build();
+        } catch (SecurityException e) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST).build();
+        } catch (Exception e) {
+            log.error("레코드 일괄 동기화 요청 중 에러 발생: {}", e.toString());
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
+        }
+
+        return ResponseEntity.ok().build();
+    }
+
     @GetMapping("/my-domains")
     public ResponseEntity<List<HaveDomainsDto>> myDomains(HttpSession session) {
         if (!isLoggedIn(session)) {
@@ -140,7 +169,7 @@ public class PDNSRestController {
                 .filter(d -> d.getStatus() != Status.DELETE_PENDING)
                 .map(d -> {
                     FullDomain fd = d.toFullDomain();
-                    return new HaveDomainsDto(fd.labelValue(), fd.zoneValue(), d.getExpiryDate());
+                    return new HaveDomainsDto(fd.labelValue(), fd.zoneValue(), d.getExpiryDate(), d.getStatus());
                 })
                 .toList();
 
@@ -224,33 +253,5 @@ public class PDNSRestController {
         }
 
         return ResponseEntity.ok(canAddSubDomainZones);
-    }
-
-    @PostMapping("/add-record")
-    public ResponseEntity<Void> addRecord(@RequestBody PDNSDto.AddRecordRequest request, HttpSession session) {
-        if (!isLoggedIn(session)) {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
-        }
-        Long userId = (Long) session.getAttribute("userId");
-
-        try {
-            FullDomain fullDomain = FullDomain.of(request.getSubDomain(), request.getZone());
-            RecordType recordType = RecordType.of(request.getType());
-            pdnsService.addRecord(fullDomain, recordType, request.getContent(), userId);
-        } catch (NoSuchElementException e) {
-            return ResponseEntity.status(HttpStatus.NOT_FOUND).build();
-        } catch (IllegalStateException e) {
-            return ResponseEntity.status(HttpStatus.CONFLICT).build(); // 레코드 수 제한 초과
-        } catch (ConcurrencyFailureException e) {
-            return ResponseEntity.status(HttpStatus.CONFLICT).build();
-        } catch (SecurityException e) {
-            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
-        } catch (IllegalArgumentException e) {
-            return ResponseEntity.status(HttpStatus.BAD_REQUEST).build();
-        } catch (Exception e) {
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
-        }
-
-        return ResponseEntity.status(HttpStatus.CREATED).build();
     }
 }

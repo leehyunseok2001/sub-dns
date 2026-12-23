@@ -1,3 +1,4 @@
+const AdminApp = (() => {
 document.addEventListener('DOMContentLoaded', () => {
     loadStats();
     searchUsers(); // Initial load
@@ -85,12 +86,12 @@ async function loadStats() {
     } catch (e) {}
 }
 
-function showTab(tabName) {
+function showTab(tabName, btnEl) {
     document.querySelectorAll('.tab-content').forEach(tab => tab.classList.add('hidden'));
     document.querySelectorAll('.tab-btn').forEach(btn => btn.classList.remove('active'));
     
     document.getElementById(tabName + 'Tab').classList.remove('hidden');
-    event.target.classList.add('active');
+    if (btnEl) btnEl.classList.add('active');
 
     if (tabName === 'zones') loadZones();
     if (tabName === 'domains') searchDomains();
@@ -528,3 +529,12 @@ async function deleteZone(zone) {
         }
     });
 }
+
+return {
+    showTab,
+    searchUsers,
+    searchDomains,
+    addZone,
+    closeModal
+};
+})();

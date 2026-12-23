@@ -13,16 +13,11 @@ import org.springframework.http.MediaType;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
-import top.nulldns.subdns.common.vo.DomainLabel;
 import top.nulldns.subdns.common.vo.DomainZone;
 import top.nulldns.subdns.common.vo.FullDomain;
 import top.nulldns.subdns.common.vo.RecordType;
 import top.nulldns.subdns.config.PdnsProperties;
-import top.nulldns.subdns.config.finalconfig.Action;
-import top.nulldns.subdns.config.finalconfig.Event;
-import top.nulldns.subdns.config.finalconfig.PubSubChannel;
-import top.nulldns.subdns.config.finalconfig.Status;
-import top.nulldns.subdns.config.finalconfig.UserStatus;
+import top.nulldns.subdns.config.finalconfig.*;
 import top.nulldns.subdns.dto.PDNSDto;
 import top.nulldns.subdns.entity.DomainRecord;
 import top.nulldns.subdns.entity.User;
@@ -108,220 +103,6 @@ public class PDNSService {
         }
     }
 
-    /**
-     * 레코드 추가
-     * @param fullDomain 도메인 VO
-     * @param type       레코드 타입 (A, AAAA, CNAME, TXT)
-     * @param content    레코드 값
-     * @param userId     userId
-     */
-    public void addRecord(FullDomain fullDomain, RecordType type, String content, Long userId) {
-        if (fullDomain == null
-                || type == null
-                || content == null || content.isBlank()) {
-            throw new IllegalArgumentException("옳바르지 않은 파라미터");
-        }
-        if (userId == null) {
-            throw new IllegalArgumentException("사용자 ID가 비어있습니다.");
-        }
-
-        String trimmedContent = content.trim();
-
-        // 1. 사용자 단위 락 획득 (사용자당 동시 요청 제어 - 최대 개수 초과 방지)
-        String userLockKey = LOCK_KEY_PREFIX + "user:" + userId;
-        String userLockValue = lockService.lock(userLockKey);
-
-        try {
-            User user = userService.getUserById(userId);
-            if (user.getStatus() != UserStatus.ACTIVE) {
-                throw new SecurityException("활성 상태의 사용자만 도메인을 등록하거나 수정할 수 있습니다.");
-            }
-
-            // 2. 도메인 단위 락 획득 (동일 도메인에 대한 동시 요청 제어 - 하이재킹 및 데이터 불일치 방지)
-            String domainLockKey = LockService.domainLockKey(fullDomain);
-            String domainLockValue = lockService.lock(domainLockKey);
-
-            try {
-                Optional<UserDomain> existingDomainOpt = userDomainService.getUserDomain(fullDomain);
-                Set<RecordType> existingRecordTypes = domainRecordService.getRecordTypes(fullDomain);
-
-                boolean isAdmin         = checkAdminService.isAdmin(userId),
-                        isNewDomain     = existingDomainOpt.isEmpty(),
-                        isContentUpdate = existingRecordTypes.contains(type),
-                        coexistCNAMEAndOtherType    // 기존 레코드 존재 시 isTypeCNAME XOR alreadyCNAME
-                                        = !existingRecordTypes.isEmpty()
-                                        && (type.isCname() ^ existingRecordTypes.contains(RecordType.CNAME));
-
-                // 도메인 소유주 체크
-                if (!isNewDomain && !userDomainService.isOwnerOfDomain(user, fullDomain)) {
-                    throw new SecurityException("보유 도메인이 아님에도 수정하려는 절차가 진행중임");
-                }
-                // 삭제 대기 중인 도메인 수정 차단
-                if (!isNewDomain && existingDomainOpt.get().getStatus() == Status.DELETE_PENDING) {
-                    throw new IllegalStateException("삭제 대기 중인 도메인에는 레코드를 추가하거나 수정할 수 없습니다.");
-                }
-                // 삭제 대기 중인 레코드와의 유니크 제약 충돌 및 CNAME 공존 경합 차단
-                if (!isNewDomain) {
-                    List<DomainRecord> deletePendingRecords = domainRecordService.getRecordsByDomainAndStatus(
-                            existingDomainOpt.get(), Status.DELETE_PENDING
-                    );
-                    if (!deletePendingRecords.isEmpty()) {
-                        boolean hasSameTypeDeletePending = false;
-                        boolean hasCnameDeletePending = false;
-                        for (DomainRecord record : deletePendingRecords) {
-                            RecordType pendingType = record.getRecordType();
-                            if (pendingType != null) {
-                                if (type == pendingType) {
-                                    hasSameTypeDeletePending = true;
-                                }
-                                if (pendingType.isCname()) {
-                                    hasCnameDeletePending = true;
-                                }
-                            }
-                        }
-                        if (hasSameTypeDeletePending || hasCnameDeletePending || type.isCname()) {
-                            throw new IllegalStateException("삭제 대기 중인 레코드가 처리 완료된 후 다시 시도해주세요.");
-                        }
-                    }
-                }
-                // 최대 도메인 수 체크 (새로운 도메인을 추가할 때만 체크)
-                if (!isAdmin && isNewDomain && !isNotOverMaxDomains(user)) {
-                    throw new IllegalStateException("최대 도메인 수 초과");
-                }
-                // 파라미터 체크 (원문 기준 검증 후 포맷팅)
-                if (!PDNSRecordValidator.validate(type, trimmedContent, isAdmin)) {
-                    throw new IllegalArgumentException("옳바르지 않은 파라미터");
-                }
-                content = PDNSRecordValidator.formatContentByType(type, trimmedContent);
-                // 도메인(라벨) 체크
-                if (!isAdmin && isNewDomain && !PDNSRecordValidator.isValidLabel(fullDomain.label())) {
-                    throw new IllegalArgumentException("옳바르지 않은 서브 도메인");
-                }
-                // 존 검증
-                if (!this.isAllowZone(fullDomain.zone())) {
-                    throw new IllegalArgumentException("옳바르지 않은 존");
-                }
-
-                // 날짜 설정
-                LocalDate expiryDate = null;
-                // 신규 도메인은 6개월 or zone 최대 유효 날짜
-                if (isNewDomain) {
-                    if (isAdmin) {
-                        expiryDate = LocalDate.now().plusYears(999);
-                    } else {
-                        LocalDate maximumDomainDate = expirationDomainDateService.getDomainExpiryDate(fullDomain.zone()),
-                                  plus6Month = LocalDate.now().plusMonths(6);
-
-                        expiryDate = plus6Month.isBefore(maximumDomainDate) ? plus6Month : maximumDomainDate;
-                    }
-                }
-
-                // CNAME 레코드는 단독으로만 존재 가능 -> 기존 활성 레코드만 백업 후 지우기
-                List<DomainRecord> backupRecords = null;
-                if (coexistCNAMEAndOtherType) {
-                    List<DomainRecord> existingRecords = domainRecordService.getActiveRecordsByDomain(fullDomain);
-                    if (!existingRecords.isEmpty()) {
-                        Map<DomainRecord, Status> originalStatuses = new IdentityHashMap<>();
-                        for (DomainRecord record : existingRecords) {
-                            originalStatuses.put(record, record.getStatus());
-                        }
-                        backupRecords = new ArrayList<>(existingRecords);
-
-                        List<DomainRecord> deletedRecords = this.deleteDomainRecords(existingRecords);
-                        if (deletedRecords.size() != existingRecords.size()) {
-                            Set<DomainRecord> deletedSet = Collections.newSetFromMap(new IdentityHashMap<>());
-                            deletedSet.addAll(deletedRecords);
-
-                            // DB에 삭제 대기 상태로 남아있는 미삭제 레코드는 원래 상태로 복구 (uk_domain_record_unique 충돌 방지)
-                            for (DomainRecord record : existingRecords) {
-                                if (!deletedSet.contains(record)) {
-                                    Status originalStatus = originalStatuses.get(record);
-                                    domainRecordService.updateStatus(record, originalStatus != null ? originalStatus : Status.ACTIVE);
-                                }
-                            }
-                            // 실제 삭제된 일부 레코드만 DB 및 PowerDNS에 복원
-                            if (!deletedRecords.isEmpty() && !isNewDomain) {
-                                this.restoreBackupRecords(user, existingDomainOpt.get(), deletedRecords);
-                            }
-                            throw new RuntimeException("기존 레코드 삭제에 실패하여 레코드 변경을 중단했습니다.");
-                        }
-                    }
-                }
-
-                // UserDomain 엔티티 확보 (신규 생성 또는 기존 조회)
-                UserDomain userDomain;
-                if (isNewDomain) {
-                    userDomain = userDomainService.createUserDomain(user, fullDomain, expiryDate, Status.ADD_PENDING);
-                } else {
-                    userDomain = existingDomainOpt.get();
-                }
-
-                // DomainRecord 등록 or 상태 수정
-                DomainRecord domainRecord;
-                String previousContent = null;
-                Status previousStatus = null;
-                try {
-                    if (isContentUpdate) {
-                        domainRecord = domainRecordService.getRecord(userDomain, type)
-                                .orElseThrow(() -> new IllegalStateException("레코드를 찾을 수 없습니다."));
-                        previousContent = domainRecord.getContent();
-                        previousStatus = domainRecord.getStatus();
-                        domainRecordService.updateContentAndStatus(domainRecord, content, Status.UPDATE_PENDING);
-                    } else {
-                        domainRecord = domainRecordService.createRecord(userDomain, type, content, 3600, Status.ADD_PENDING);
-                    }
-                } catch (RuntimeException e) {
-                    if (isNewDomain) {
-                        try {
-                            userDomainService.deleteUserDomain(userDomain);
-                        } catch (Exception cleanupEx) {
-                            log.error("신규 UserDomain 보상 삭제 실패 ({}): {}", fullDomain, cleanupEx.toString());
-                        }
-                    }
-                    if (!isContentUpdate && backupRecords != null && !backupRecords.isEmpty()) {
-                        try {
-                            this.restoreBackupRecords(user, userDomain, backupRecords);
-                        } catch (Exception restoreEx) {
-                            log.error("기존 레코드 보상 복원 실패 ({}): {}", fullDomain, restoreEx.toString());
-                        }
-                    }
-                    throw e;
-                }
-
-                // PDNS 반영
-                List<DomainRecord> successRecords = this.actionSubRecordsInPDNS(List.of(domainRecord), Action.REPLACE);
-
-                // 반영 실패 시: DB 롤백 후 예외 던져서 클라이언트에 실패 알림
-                if (successRecords.isEmpty()) {
-                    if (isContentUpdate) {
-                        Status statusToRestore = previousStatus != null ? previousStatus : Status.ACTIVE;
-                        domainRecordService.updateContentAndStatus(domainRecord, previousContent, statusToRestore);
-                    } else {
-                        domainRecordService.deleteRecord(domainRecord);
-                        if (isNewDomain) {
-                            userDomainService.deleteUserDomain(userDomain);
-                        }
-                        // CNAME 공존 충돌로 삭제되었던 기존 레코드 복원
-                        if (backupRecords != null && !backupRecords.isEmpty()) {
-                            this.restoreBackupRecords(user, userDomain, backupRecords);
-                        }
-                    }
-                    throw new RuntimeException("PowerDNS 레코드 반영에 실패했습니다.");
-                }
-
-                // 성공한 경우에만 ACTIVE로 전환
-                domainRecordService.updateStatus(domainRecord, Status.ACTIVE);
-                if (userDomain.getStatus() != Status.ACTIVE) {
-                    userDomainService.setStatusActive(userDomain);
-                }
-            } finally {
-                lockService.unlock(domainLockKey, domainLockValue);
-            }
-        } finally {
-            lockService.unlock(userLockKey, userLockValue);
-        }
-    }
-
     public void deleteSubRecord(User user, FullDomain fullDomain) {
         if (user == null || user.getId() == null) {
             throw new IllegalArgumentException("사용자 정보가 비어있습니다.");
@@ -349,6 +130,259 @@ public class PDNSService {
                 this.deleteUserDomains(List.of(userDomain));
             } finally {
                 lockService.unlock(key, value);
+            }
+        } finally {
+            lockService.unlock(userLockKey, userLockValue);
+        }
+    }
+
+    // 도메인의 레코드 등록 (존재시 달라진 부분만 골라서 반영)
+    public void syncRecords(FullDomain fullDomain, Map<RecordType, String> desiredRecords, Long userId) {
+        // 요청 기본 조건 확인 (빈 요청 차단, CNAME과 다른 타입 동시 요청 차단)
+        if (fullDomain == null || desiredRecords == null || desiredRecords.isEmpty()) {
+            throw new IllegalArgumentException("최소 1개 이상의 레코드를 선택해야 합니다.");
+        }
+        if (userId == null) {
+            throw new IllegalArgumentException("사용자 ID가 비어있습니다.");
+        }
+        if (desiredRecords.containsKey(RecordType.CNAME) && desiredRecords.size() > 1) {
+            throw new IllegalArgumentException("CNAME 레코드는 다른 타입과 공존할 수 없습니다.");
+        }
+        for (Map.Entry<RecordType, String> entry : desiredRecords.entrySet()) {
+            if (entry.getKey() == null || entry.getValue() == null || entry.getValue().isBlank()) {
+                throw new IllegalArgumentException("옳바르지 않은 파라미터");
+            }
+        }
+
+        // 동시 요청 막으려고 유저 단위 락 먼저 잡음 (최대 도메인 수 초과 방지)
+        String userLockKey = LOCK_KEY_PREFIX + "user:" + userId;
+        String userLockValue = lockService.lock(userLockKey);
+
+        try {
+            User user = userService.getUserById(userId);
+            if (user.getStatus() != UserStatus.ACTIVE) {
+                throw new SecurityException("활성 상태의 사용자만 도메인을 등록하거나 수정할 수 있습니다.");
+            }
+
+            // 같은 도메인 동시 수정 막으려고 도메인 단위 락 잡음
+            String domainLockKey = LockService.domainLockKey(fullDomain);
+            String domainLockValue = lockService.lock(domainLockKey);
+
+            try {
+                // 이 도메인에 작업해도 되는 상태인지 검증 (소유권, 삭제 대기 여부, 최대 도메인 수, 라벨·존)
+                Optional<UserDomain> existingDomainOpt = userDomainService.getUserDomain(fullDomain);
+                boolean isAdmin = checkAdminService.isAdmin(userId);
+                boolean isNewDomain = existingDomainOpt.isEmpty();
+
+                if (!isNewDomain && !userDomainService.isOwnerOfDomain(user, fullDomain)) {
+                    throw new SecurityException("보유 도메인이 아님에도 수정하려는 절차가 진행중임");
+                }
+                if (!isNewDomain && existingDomainOpt.get().getStatus() == Status.DELETE_PENDING) {
+                    throw new IllegalStateException("삭제 대기 중인 도메인에는 레코드를 추가하거나 수정할 수 없습니다.");
+                }
+                if (!isNewDomain) {
+                    List<DomainRecord> deletePendingRecords = domainRecordService.getRecordsByDomainAndStatus(
+                            existingDomainOpt.get(), Status.DELETE_PENDING
+                    );
+                    if (!deletePendingRecords.isEmpty()) {
+                        throw new IllegalStateException("삭제 대기 중인 레코드가 처리 완료된 후 다시 시도해주세요.");
+                    }
+                }
+                if (!isAdmin && isNewDomain && !isNotOverMaxDomains(user)) {
+                    throw new IllegalStateException("최대 도메인 수 초과");
+                }
+                if (!isAdmin && isNewDomain && !PDNSRecordValidator.isValidLabel(fullDomain.label())) {
+                    throw new IllegalArgumentException("옳바르지 않은 서브 도메인");
+                }
+                if (!this.isAllowZone(fullDomain.zone())) {
+                    throw new IllegalArgumentException("옳바르지 않은 존");
+                }
+
+                // 각 type에 해당하는 내용 검증 실행 및 PDNS에 맞는 형태로 변경
+                Map<RecordType, String> formattedDesired = new EnumMap<>(RecordType.class);
+                for (Map.Entry<RecordType, String> entry : desiredRecords.entrySet()) {
+                    RecordType type = entry.getKey();
+                    String trimmedContent = entry.getValue().trim();
+                    if (!PDNSRecordValidator.validate(type, trimmedContent, isAdmin)) {
+                        throw new IllegalArgumentException("옳바르지 않은 파라미터: " + type.value());
+                    }
+                    formattedDesired.put(type, PDNSRecordValidator.formatContentByType(type, trimmedContent));
+                }
+
+                // 이미 존재하는 기존 내용들 파악
+                Map<RecordType, DomainRecord> existingMap = new EnumMap<>(RecordType.class);
+                if (!isNewDomain) {
+                    for (DomainRecord record : domainRecordService.getActiveRecordsByDomain(fullDomain)) {
+                        if (record.getRecordType() != null) {
+                            existingMap.put(record.getRecordType(), record);
+                        }
+                    }
+                }
+
+                // 최신껄 반영하기 위해 제거 대상 리스트에 담음
+                List<DomainRecord> toDelete = new ArrayList<>();
+                for (Map.Entry<RecordType, DomainRecord> entry : existingMap.entrySet()) {
+                    if (!formattedDesired.containsKey(entry.getKey())) {
+                        toDelete.add(entry.getValue());
+                    }
+                }
+
+                // 새로 넣을 것(toCreate)과 값 바꿀 것(toUpdate) 분류 (실패 시 원복용으로 이전 값·상태도 보관)
+                Map<RecordType, String> toCreate = new EnumMap<>(RecordType.class);
+                List<DomainRecord> toUpdate = new ArrayList<>();
+                Map<DomainRecord, String> previousContents = new IdentityHashMap<>();
+                Map<DomainRecord, Status> previousStatuses = new IdentityHashMap<>();
+
+                for (Map.Entry<RecordType, String> entry : formattedDesired.entrySet()) {
+                    DomainRecord existing = existingMap.get(entry.getKey());
+                    if (existing == null) {
+                        toCreate.put(entry.getKey(), entry.getValue());
+                    } else if (!entry.getValue().equals(existing.getContent()) || existing.getStatus() != Status.ACTIVE) {
+                        previousContents.put(existing, existing.getContent());
+                        previousStatuses.put(existing, existing.getStatus());
+                        toUpdate.add(existing);
+                    }
+                }
+
+                // 삭제·추가·수정할 게 하나도 없으면 그대로 끝냄
+                if (!isNewDomain && toDelete.isEmpty() && toCreate.isEmpty() && toUpdate.isEmpty()) {
+                    if (existingDomainOpt.get().getStatus() != Status.ACTIVE) {
+                        userDomainService.setStatusActive(existingDomainOpt.get());
+                    }
+                    return;
+                }
+
+                // 요청에서 빠진 기존 레코드부터 먼저 삭제 (CNAME <-> 다른 타입 바꿀 때 충돌 방지)
+                List<DomainRecord> backupDeleted = null;
+                if (!toDelete.isEmpty()) {
+                    Map<DomainRecord, Status> deleteOriginalStatuses = new IdentityHashMap<>();
+                    for (DomainRecord record : toDelete) {
+                        deleteOriginalStatuses.put(record, record.getStatus());
+                    }
+                    backupDeleted = new ArrayList<>(toDelete);
+
+                    List<DomainRecord> deletedRecords = this.deleteDomainRecords(toDelete);
+                    // 일부라도 삭제 실패했으면 안 지워진 건 원래 상태로, 지워진 건 다시 복원하고 중단
+                    if (deletedRecords.size() != toDelete.size()) {
+                        Set<DomainRecord> deletedSet = Collections.newSetFromMap(new IdentityHashMap<>());
+                        deletedSet.addAll(deletedRecords);
+                        for (DomainRecord record : toDelete) {
+                            if (!deletedSet.contains(record)) {
+                                Status orig = deleteOriginalStatuses.get(record);
+                                domainRecordService.updateStatus(record, orig != null ? orig : Status.ACTIVE);
+                            }
+                        }
+                        if (!deletedRecords.isEmpty()) {
+                            this.restoreBackupRecords(user, existingDomainOpt.get(), deletedRecords);
+                        }
+                        throw new RuntimeException("기존 레코드 삭제에 실패하여 레코드 변경을 중단했습니다.");
+                    }
+                }
+
+                // 처음 등록하는 도메인이면 만료일 계산해서 UserDomain 생성, 기존 도메인이면 그대로 사용
+                UserDomain userDomain;
+                if (isNewDomain) {
+                    LocalDate expiryDate;
+                    if (isAdmin) {
+                        expiryDate = LocalDate.now().plusYears(999);
+                    } else {
+                        LocalDate maximumDomainDate = expirationDomainDateService.getDomainExpiryDate(fullDomain.zone());
+                        LocalDate plus6Month = LocalDate.now().plusMonths(6);
+                        expiryDate = plus6Month.isBefore(maximumDomainDate) ? plus6Month : maximumDomainDate;
+                    }
+                    userDomain = userDomainService.createUserDomain(user, fullDomain, expiryDate, Status.ADD_PENDING);
+                } else {
+                    userDomain = existingDomainOpt.get();
+                }
+
+                // 추가할 건 ADD_PENDING, 수정할 건 UPDATE_PENDING으로 DB에 먼저 기록
+                List<DomainRecord> createdRecords = new ArrayList<>();
+                List<DomainRecord> upsertRecords = new ArrayList<>();
+                try {
+                    for (Map.Entry<RecordType, String> entry : toCreate.entrySet()) {
+                        DomainRecord created = domainRecordService.createRecord(
+                                userDomain, entry.getKey(), entry.getValue(), 3600, Status.ADD_PENDING
+                        );
+                        createdRecords.add(created);
+                        upsertRecords.add(created);
+                    }
+                    for (DomainRecord record : toUpdate) {
+                        domainRecordService.updateContentAndStatus(
+                                record, formattedDesired.get(record.getRecordType()), Status.UPDATE_PENDING
+                        );
+                        upsertRecords.add(record);
+                    }
+                } catch (RuntimeException e) {
+                    // DB 저장 중 에러 나면 방금 만든 것·바꾼 것·신규 도메인·아까 지운 레코드까지 전부 원복
+                    if (!createdRecords.isEmpty()) {
+                        try { domainRecordService.deleteRecords(createdRecords); } catch (Exception ignored) {}
+                    }
+                    for (DomainRecord record : toUpdate) {
+                        Status prevStatus = previousStatuses.get(record);
+                        try {
+                            domainRecordService.updateContentAndStatus(
+                                    record, previousContents.get(record), prevStatus != null ? prevStatus : Status.ACTIVE
+                            );
+                        } catch (Exception ignored) {}
+                    }
+                    if (isNewDomain) {
+                        try { userDomainService.deleteUserDomain(userDomain); } catch (Exception ignored) {}
+                    }
+                    if (backupDeleted != null && !backupDeleted.isEmpty()) {
+                        try { this.restoreBackupRecords(user, userDomain, backupDeleted); } catch (Exception ignored) {}
+                    }
+                    throw e;
+                }
+
+                // DB에 기록한 추가·수정 레코드들을 PowerDNS에 한 번에 반영
+                if (!upsertRecords.isEmpty()) {
+                    List<DomainRecord> successRecords = this.actionSubRecordsInPDNS(upsertRecords, Action.REPLACE);
+                    Set<DomainRecord> successSet = Collections.newSetFromMap(new IdentityHashMap<>());
+                    successSet.addAll(successRecords);
+
+                    // PDNS 반영 성공한 레코드만 ACTIVE로 확정
+                    if (!successRecords.isEmpty()) {
+                        domainRecordService.setStatusActive(successRecords);
+                    }
+
+                    // 일부라도 PDNS 반영 실패했으면 실패한 것만 골라서 원복 (추가 건은 삭제, 수정 건은 이전 값 복구)
+                    if (successRecords.size() != upsertRecords.size()) {
+                        List<DomainRecord> failedCreated = new ArrayList<>();
+                        for (DomainRecord record : createdRecords) {
+                            if (!successSet.contains(record)) {
+                                failedCreated.add(record);
+                            }
+                        }
+                        if (!failedCreated.isEmpty()) {
+                            domainRecordService.deleteRecords(failedCreated);
+                        }
+                        for (DomainRecord record : toUpdate) {
+                            if (!successSet.contains(record)) {
+                                Status prevStatus = previousStatuses.get(record);
+                                domainRecordService.updateContentAndStatus(
+                                        record, previousContents.get(record), prevStatus != null ? prevStatus : Status.ACTIVE
+                                );
+                            }
+                        }
+                        // 신규 도메인인데 하나도 성공 못했으면 도메인도 삭제
+                        if (isNewDomain && successRecords.isEmpty()) {
+                            userDomainService.deleteUserDomain(userDomain);
+                        }
+                        // 아까 지웠던 레코드만 사라지고 도메인에 남은 레코드가 0개가 됐으면 지웠던 것 다시 복원
+                        if (backupDeleted != null && !backupDeleted.isEmpty()
+                                && domainRecordService.getActiveRecordsByDomain(fullDomain).isEmpty()) {
+                            this.restoreBackupRecords(user, userDomain, backupDeleted);
+                        }
+                        throw new RuntimeException("PowerDNS 레코드 반영에 실패했습니다.");
+                    }
+                }
+
+                // 모든 작업이 끝났으니 도메인 상태도 ACTIVE로 확정
+                if (userDomain.getStatus() != Status.ACTIVE) {
+                    userDomainService.setStatusActive(userDomain);
+                }
+            } finally {
+                lockService.unlock(domainLockKey, domainLockValue);
             }
         } finally {
             lockService.unlock(userLockKey, userLockValue);

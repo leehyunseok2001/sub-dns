@@ -35,16 +35,16 @@
 
         <!-- Navigation Tabs -->
         <div class="admin-tabs">
-            <button class="tab-btn active" onclick="showTab('users')">사용자 관리</button>
-            <button class="tab-btn" onclick="showTab('domains')">도메인 관리</button>
-            <button class="tab-btn" onclick="showTab('zones')">존 관리</button>
+            <button class="tab-btn active" onclick="AdminApp.showTab('users', this)">사용자 관리</button>
+            <button class="tab-btn" onclick="AdminApp.showTab('domains', this)">도메인 관리</button>
+            <button class="tab-btn" onclick="AdminApp.showTab('zones', this)">존 관리</button>
         </div>
 
         <!-- User Management -->
         <div id="usersTab" class="tab-content">
             <div class="search-box">
                 <input type="text" id="userSearchInput" placeholder="사용자 ID 검색...">
-                <button onclick="searchUsers()">검색</button>
+                <button onclick="AdminApp.searchUsers()">검색</button>
             </div>
             <div id="userList" class="list"></div>
         </div>
@@ -53,12 +53,12 @@
         <div id="domainsTab" class="tab-content hidden">
             <div class="search-box admin-search-box">
                 <input type="text" id="domainSearchInput" class="admin-search-input" placeholder="도메인 검색...">
-                <select id="domainSortSelect" onchange="searchDomains(0)">
+                <select id="domainSortSelect" onchange="AdminApp.searchDomains(0)">
                     <option value="expiryDate,asc">만료일 오름차순</option>
                     <option value="expiryDate,desc">만료일 내림차순</option>
                     <option value="label,asc">도메인 오름차순</option>
                 </select>
-                <button onclick="searchDomains(0)">검색</button>
+                <button onclick="AdminApp.searchDomains(0)">검색</button>
             </div>
             <div id="domainList" class="list"></div>
             <div id="domainPagination" class="pagination"></div>
@@ -68,7 +68,7 @@
         <div id="zonesTab" class="tab-content hidden">
             <div class="search-box">
                 <input type="text" id="zoneAddInput" placeholder="새 존 이름 (예: example.com)">
-                <button onclick="addZone()">존 추가</button>
+                <button onclick="AdminApp.addZone()">존 추가</button>
             </div>
             <div id="zoneList" class="list"></div>
         </div>
@@ -82,7 +82,7 @@
             <input type="text" id="modalInput" class="hidden" placeholder="입력하세요...">
             <div class="modal-actions">
                 <button id="modalConfirmBtn" class="btn-sm">확인</button>
-                <button id="modalCancelBtn" class="btn-sm btn-cancel" onclick="closeModal()">취소</button>
+                <button id="modalCancelBtn" class="btn-sm btn-cancel" onclick="AdminApp.closeModal()">취소</button>
             </div>
         </div>
     </div>

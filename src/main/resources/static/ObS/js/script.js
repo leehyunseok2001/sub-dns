@@ -94,9 +94,13 @@ async function openDomainDetail(subDomain, zone, isNew) {
     return;
   }
 
+  bindRecordCheckboxes();
+
   if (isNew) {
     recordMap = {};
-    updateInputFields();
+    const aCheckbox = document.querySelector('[data-record-type="A"]');
+    if (aCheckbox) aCheckbox.checked = true;
+    syncRecordFormUI('A');
     return;
   }
 
@@ -124,7 +128,7 @@ async function openDomainDetail(subDomain, zone, isNew) {
 
     if (!response.ok) {
       recordMap = {};
-      updateInputFields();
+      syncRecordFormUI();
       return;
     }
 
@@ -132,51 +136,93 @@ async function openDomainDetail(subDomain, zone, isNew) {
 
     recordMap = {};
     for (const record of recordList) {
-      recordMap[record.type] = record.content;
+      recordMap[record.type] = {
+        content: record.content,
+        ttl: record.ttl,
+        status: record.status
+      };
     }
 
-    applyRecordToInput();
-    updateInputFields();
+    populateRecordForm();
+    syncRecordFormUI();
   } catch (err) {
     alert("도메인 정보를 불러오는 중 오류가 발생했습니다.");
     location.href = '/domains';
   }
 }
 
-// 레코드 타입 변경 시
-function onRecordTypeChange() {
-  applyRecordToInput();
-  updateInputFields();
+// 체크박스 변경 이벤트 바인딩 (중복 방지)
+function bindRecordCheckboxes() {
+  document.querySelectorAll('[data-record-type]').forEach(cb => {
+    if (cb.dataset.bound) return;
+    cb.dataset.bound = 'true';
+    cb.addEventListener('change', () => syncRecordFormUI(cb.dataset.recordType));
+  });
 }
 
-// 현재 선택된 타입의 기존 값 적용
-function applyRecordToInput() {
-  const recordType = document.getElementById('recordType').value;
-  const recordValueInput = document.getElementById('recordValue');
+// 조회된 기존 레코드들을 체크박스·입력칸·상태 배지에 반영
+function populateRecordForm() {
+  document.querySelectorAll('[data-record-type]').forEach(cb => {
+    const type = cb.dataset.recordType;
+    const input = document.querySelector(`[data-record-input="${type}"]`);
+    const statusBadge = document.querySelector(`[data-record-status="${type}"]`);
+    const info = recordMap[type];
 
-  if (recordMap[recordType]) {
-    recordValueInput.value = recordMap[recordType];
-  } else {
-    recordValueInput.value = "";
+    if (info) {
+      cb.checked = true;
+      if (input) input.value = info.content ?? '';
+      if (statusBadge) {
+        const status = info.status || 'ACTIVE';
+        statusBadge.classList.remove('hidden', 'record-status-active', 'record-status-pending');
+        statusBadge.classList.add(status === 'ACTIVE' ? 'record-status-active' : 'record-status-pending');
+        statusBadge.textContent = status === 'ACTIVE' ? 'ACTIVE' : `${status} (동기화 중)`;
+      }
+    } else {
+      cb.checked = false;
+      if (input) input.value = '';
+      if (statusBadge) {
+        statusBadge.classList.add('hidden');
+        statusBadge.textContent = '';
+      }
+    }
+  });
+}
+
+// CNAME <-> A/AAAA/TXT 상호 배타 및 입력칸 활성 상태 동기화
+function syncRecordFormUI(changedType) {
+  const checkboxes = Array.from(document.querySelectorAll('[data-record-type]'));
+  const cnameBox = document.querySelector('[data-record-type="CNAME"]');
+  if (!cnameBox) return;
+
+  const nonCnameBoxes = checkboxes.filter(cb => cb.dataset.recordType !== 'CNAME');
+
+  if (changedType === 'CNAME' && cnameBox.checked) {
+    nonCnameBoxes.forEach(cb => { cb.checked = false; });
+  } else if (changedType && changedType !== 'CNAME') {
+    const target = document.querySelector(`[data-record-type="${changedType}"]`);
+    if (target && target.checked) {
+      cnameBox.checked = false;
+    }
   }
-}
 
-// placeholder 처리
-function updateInputFields() {
-  const recordTypeInput = document.getElementById('recordType');
-  const recordValueInput = document.getElementById('recordValue');
-  if (!recordTypeInput || !recordValueInput) return;
+  const anyNonCnameChecked = nonCnameBoxes.some(cb => cb.checked);
+  const anyChecked = cnameBox.checked || anyNonCnameChecked;
 
-  const recordType = recordTypeInput.value;
+  checkboxes.forEach(cb => {
+    const type = cb.dataset.recordType;
+    const card = document.querySelector(`[data-record-card="${type}"]`);
+    const input = document.querySelector(`[data-record-input="${type}"]`);
+    const isCname = type === 'CNAME';
 
-  const placeholders = {
-    'A': '예: 192.168.1.1',
-    'AAAA': '예: 2001:db8::1',
-    'CNAME': '예: nulldns.top',
-    'TXT': '예: "v=spf1 include:_spf.google.com ~all"'
-  };
+    if (input) input.disabled = !cb.checked;
+    if (card) {
+      card.classList.toggle('checked', cb.checked);
+      card.classList.toggle('muted', !cb.checked && ((isCname && anyNonCnameChecked) || (!isCname && cnameBox.checked)));
+    }
+  });
 
-  recordValueInput.placeholder = placeholders[recordType] || '값을 입력하세요.';
+  const saveBtn = document.getElementById('saveBtn');
+  if (saveBtn) saveBtn.disabled = !anyChecked;
 }
 
 async function logout() {
@@ -253,7 +299,10 @@ async function loadUserDomains() {
       for (const haveDomain of domains) {
         const domainDiv = document.createElement('div');
         domainDiv.className = 'item';
-        domainDiv.textContent = `${haveDomain.subDomain}.${haveDomain.zone}`;
+        const statusSuffix = haveDomain.status && haveDomain.status !== 'ACTIVE'
+          ? ` [${haveDomain.status}]`
+          : '';
+        domainDiv.textContent = `${haveDomain.subDomain}.${haveDomain.zone}${statusSuffix}`;
         domainDiv.addEventListener('click', () => {
           location.href = `/domains/detail?subDomain=${encodeURIComponent(haveDomain.subDomain)}&zone=${encodeURIComponent(haveDomain.zone)}`;
         });
@@ -280,30 +329,42 @@ async function loadUserDomains() {
   }
 }
 
-// 도메인 등록/수정 제출
+// 도메인 등록/수정 일괄 제출
 async function submitRegistration() {
-  const typeInput = document.getElementById('recordType');
-  const contentInput = document.getElementById('recordValue');
-  if (!typeInput || !contentInput) return;
-
-  const type = typeInput.value;
-  const content = contentInput.value.trim();
-
-  if (!selectedZone || !selectedDomain || !type || !content) {
-    alert('레코드 타입과 값을 모두 입력해주세요.');
+  if (!selectedZone || !selectedDomain) {
+    alert('유효하지 않은 도메인 정보입니다.');
     return;
   }
 
+  const checkedBoxes = Array.from(document.querySelectorAll('[data-record-type]:checked'));
+  if (checkedBoxes.length === 0) {
+    alert('최소 1개 이상의 레코드를 선택해주세요.');
+    return;
+  }
+
+  const records = [];
+  for (const cb of checkedBoxes) {
+    const type = cb.dataset.recordType;
+    const input = document.querySelector(`[data-record-input="${type}"]`);
+    const content = input ? input.value.trim() : '';
+    if (!content) {
+      alert(`${type} 레코드의 값을 입력해주세요.`);
+      if (input) input.focus();
+      return;
+    }
+    records.push({ type, content });
+  }
+
   try {
-    const response = await fetch('/api/add-record', {
-      method: 'POST',
+    const response = await fetch('/api/records', {
+      method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ subDomain: selectedDomain, zone: selectedZone, type: type, content: content }),
+      body: JSON.stringify({ subDomain: selectedDomain, zone: selectedZone, records }),
     });
 
     const statusCode = response.status;
     switch (statusCode) {
-      case 201:
+      case 200:
         alert('도메인 정보가 성공적으로 업데이트되었습니다.');
         location.href = '/domains';
         break;

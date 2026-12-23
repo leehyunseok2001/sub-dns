@@ -141,7 +141,7 @@ public class HaveSubDomainService {
         List<SubDomainDto> subDomains = new ArrayList<>();
         for (HaveSubDomain haveSubDomain : haveSubDomains) {
             subDomains.add(
-                    new SubDomainDto(fullDomain, RecordType.of(haveSubDomain.getRecordType()), haveSubDomain.getContent())
+                    new SubDomainDto(fullDomain, RecordType.of(haveSubDomain.getRecordType()), haveSubDomain.getContent(), null, null)
             );
         }
 

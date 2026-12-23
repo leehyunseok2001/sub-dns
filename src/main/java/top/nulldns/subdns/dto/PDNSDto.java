@@ -12,11 +12,16 @@ import java.util.List;
 
 public class PDNSDto {
     @Data
-    public static class AddRecordRequest {
-        private String subDomain,
-                       zone,
-                       type,
-                       content;
+    public static class RecordItem {
+        private String type;
+        private String content;
+    }
+
+    @Data
+    public static class SyncRecordsRequest {
+        private String subDomain;
+        private String zone;
+        private List<RecordItem> records;
     }
 
     @Data

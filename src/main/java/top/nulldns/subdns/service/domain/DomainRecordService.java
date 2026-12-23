@@ -151,7 +151,7 @@ public class DomainRecordService {
                 );
         String fullDomainValue = fullDomain.value();
         return records.stream()
-                .map(r -> new SubDomainDto(fullDomainValue, r.getRecordType(), r.getContent()))
+                .map(r -> new SubDomainDto(fullDomainValue, r.getRecordType(), r.getContent(), r.getTtl(), r.getStatus()))
                 .toList();
     }
 
