@@ -6,7 +6,7 @@ import org.springframework.web.bind.annotation.ControllerAdvice;
 import org.springframework.web.bind.annotation.ModelAttribute;
 import top.nulldns.subdns.service.domain.CheckAdminService;
 
-@ControllerAdvice
+@ControllerAdvice(basePackages = "top.nulldns.subdns.controller.view")
 @RequiredArgsConstructor
 public class GlobalConfig {
 

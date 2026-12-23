@@ -85,13 +85,7 @@ public class AdminService {
 
     // --- 도메인 관리 ---
     public Page<AdminDomainDto> searchDomainsPaged(String query, Pageable pageable) {
-        Page<UserDomain> domains;
-        if (query == null || query.isBlank()) {
-            domains = userDomainService.getAllDomainsPaged(pageable);
-        } else {
-            domains = userDomainService.searchDomainsPaged(query.trim(), pageable);
-        }
-
+        Page<UserDomain> domains = userDomainService.searchDomainsPaged(query, pageable);
         Map<Long, List<DomainRecord>> recordsMap = fetchRecordsGroupedByDomainId(domains.getContent());
         return domains.map(d -> AdminDomainDto.from(d, recordsMap.getOrDefault(d.getId(), List.of())));
     }

@@ -1,6 +1,7 @@
 package top.nulldns.subdns.dto;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.Builder;
 import lombok.Data;
@@ -20,12 +21,12 @@ public class PDNSDto {
 
     @Data
     @Builder
+    @JsonInclude(JsonInclude.Include.NON_NULL)
     public static class Rrset {
         private String name;    // fullDomain
         private RecordType type;
 
-        @Builder.Default
-        private Integer ttl = 3600;
+        private Integer ttl;
 
         @JsonProperty("changetype")
         private String changeType;

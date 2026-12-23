@@ -50,6 +50,6 @@ public interface UserDomainRepository extends JpaRepository<UserDomain, Long> {
     Page<UserDomain> findAll(Pageable pageable);
 
     @EntityGraph(attributePaths = {"user"})
-    @Query("SELECT u FROM UserDomain u WHERE LOWER(CONCAT(u.label, '.', u.zone)) LIKE LOWER(CONCAT('%', :query, '%'))")
+    @Query("SELECT u FROM UserDomain u WHERE LOWER(CONCAT(u.label, '.', u.zone)) LIKE LOWER(CONCAT('%', :query, '%')) ESCAPE '\\'")
     Page<UserDomain> searchByFullDomain(@Param("query") String query, Pageable pageable);
 }

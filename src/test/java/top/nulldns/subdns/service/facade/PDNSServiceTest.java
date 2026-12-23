@@ -1113,4 +1113,54 @@ class PDNSServiceTest {
         verify(lockService).unlock("pdns:sub.nulldns.top", "lock-token");
         verify(lockService).unlock("pdns:user:1", "lock-token");
     }
+
+    @Test
+    @DisplayName("BUG-S1-13: REPLACE는 레코드 TTL을 전송하고 DELETE는 ttl 필드를 생략한다")
+    void actionSubRecordsInPDNS_ReplaceSendsRecordTtlAndDeleteOmitsTtl() {
+        UserDomain domain = UserDomain.builder()
+                .id(81L)
+                .label("ttlcheck")
+                .zone("nulldns.top")
+                .status(Status.ACTIVE)
+                .build();
+        DomainRecord replaceRecord = DomainRecord.builder()
+                .id(8101L)
+                .userDomain(domain)
+                .recordType(RecordType.A)
+                .content("5.5.5.5")
+                .ttl(600)
+                .status(Status.UPDATE_PENDING)
+                .build();
+        DomainRecord deleteRecord = DomainRecord.builder()
+                .id(8102L)
+                .userDomain(domain)
+                .recordType(RecordType.TXT)
+                .content("\"old\"")
+                .ttl(600)
+                .status(Status.DELETE_PENDING)
+                .build();
+
+        mockServer.expect(requestTo("http://mock-pdns:8081/api/v1/servers/localhost/zones/nulldns.top."))
+                .andExpect(method(HttpMethod.PATCH))
+                .andExpect(jsonPath("$.rrsets[0].ttl").value(600))
+                .andExpect(jsonPath("$.rrsets[0].changetype").value("REPLACE"))
+                .andRespond(withStatus(HttpStatus.NO_CONTENT));
+        mockServer.expect(requestTo("http://mock-pdns:8081/api/v1/servers/localhost/zones/nulldns.top./notify"))
+                .andExpect(method(HttpMethod.PUT))
+                .andRespond(withStatus(HttpStatus.OK));
+
+        mockServer.expect(requestTo("http://mock-pdns:8081/api/v1/servers/localhost/zones/nulldns.top."))
+                .andExpect(method(HttpMethod.PATCH))
+                .andExpect(jsonPath("$.rrsets[0].ttl").doesNotExist())
+                .andExpect(jsonPath("$.rrsets[0].changetype").value("DELETE"))
+                .andRespond(withStatus(HttpStatus.NO_CONTENT));
+        mockServer.expect(requestTo("http://mock-pdns:8081/api/v1/servers/localhost/zones/nulldns.top./notify"))
+                .andExpect(method(HttpMethod.PUT))
+                .andRespond(withStatus(HttpStatus.OK));
+
+        pdnsService.modifyPendingRecords(List.of(replaceRecord), Status.UPDATE_PENDING);
+        pdnsService.modifyPendingRecords(List.of(deleteRecord), Status.DELETE_PENDING);
+
+        mockServer.verify();
+    }
 }

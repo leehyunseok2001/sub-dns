@@ -32,6 +32,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
 @ExtendWith(MockitoExtension.class)
@@ -350,19 +351,19 @@ class UserDomainServiceTest {
     }
 
     @Test
-    @DisplayName("getAllDomainsPaged: 전체 도메인을 페이징 조회한다")
-    void getAllDomainsPaged_ReturnsPage() {
-        // given
+    @DisplayName("searchDomainsPaged: LIKE 와일드카드 문자(%, _, \\)를 이스케이프하고 null/blank는 전체 조회로 위임한다")
+    void searchDomainsPaged_EscapesLikeWildcardsAndHandlesBlank() {
         Pageable pageable = PageRequest.of(0, 10);
-        Page<UserDomain> page = new PageImpl<>(List.of(UserDomain.builder().id(1L).build()), pageable, 1);
-        given(userDomainRepository.findAll(pageable)).willReturn(page);
+        Page<UserDomain> emptyPage = Page.empty(pageable);
+        given(userDomainRepository.searchByFullDomain("100\\%\\_a\\\\b", pageable)).willReturn(emptyPage);
+        given(userDomainRepository.findAll(pageable)).willReturn(emptyPage);
 
-        // when
-        Page<UserDomain> result = userDomainService.getAllDomainsPaged(pageable);
+        userDomainService.searchDomainsPaged(" 100%_a\\b ", pageable);
+        userDomainService.searchDomainsPaged("   ", pageable);
+        userDomainService.searchDomainsPaged(null, pageable);
 
-        // then
-        assertThat(result.getContent()).hasSize(1);
-        verify(userDomainRepository).findAll(pageable);
+        verify(userDomainRepository).searchByFullDomain("100\\%\\_a\\\\b", pageable);
+        verify(userDomainRepository, times(2)).findAll(pageable);
     }
 
     @Test

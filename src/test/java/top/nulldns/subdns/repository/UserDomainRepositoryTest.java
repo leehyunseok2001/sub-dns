@@ -285,6 +285,10 @@ class UserDomainRepositoryTest {
         assertThat(byFull.getContent()).extracting(UserDomain::getFullDomain)
                 .containsExactly("gamma.nulldns.top");
         assertThat(byFull.getContent()).allSatisfy(d -> assertThat(d.getUser().getProviderId()).isNotBlank());
+
+        // 4) ESCAPE '\' 기반 LIKE 와일드카드 리터럴 검색 검증
+        Page<UserDomain> escapedPercent = userDomainRepository.searchByFullDomain("\\%", sortedByLabel);
+        assertThat(escapedPercent.getContent()).isEmpty();
     }
 
     @Test

@@ -110,7 +110,7 @@ class AdminServiceTest {
         DomainRecord r2a = createRecord(201L, d2, RecordType.CNAME, "target.example.com.", Status.ADD_PENDING);
 
         Pageable pageable = PageRequest.of(0, 10, Sort.by(Sort.Direction.ASC, "label"));
-        when(userDomainService.getAllDomainsPaged(pageable))
+        when(userDomainService.searchDomainsPaged("   ", pageable))
                 .thenReturn(new PageImpl<>(List.of(d1, d2, d3), pageable, 3));
         when(domainRecordRepository.findByUserDomainIdIn(List.of(10L, 20L, 30L)))
                 .thenReturn(List.of(r1a, r1b, r2a));
@@ -143,7 +143,7 @@ class AdminServiceTest {
     }
 
     @Test
-    @DisplayName("searchDomainsPaged: 검색어 입력 시 trim 후 userDomainService.searchDomainsPaged(query, pageable) 호출")
+    @DisplayName("searchDomainsPaged: 검색어를 userDomainService.searchDomainsPaged(query, pageable)로 위임")
     void searchDomainsPaged_WithQuery_CallsSearchByFullDomain() {
         // given
         User user = createUser(1L, "gh-100");
@@ -151,7 +151,7 @@ class AdminServiceTest {
         DomainRecord r1 = createRecord(101L, d1, RecordType.A, "10.0.0.1", Status.ACTIVE);
 
         Pageable pageable = PageRequest.of(0, 10, Sort.by(Sort.Direction.ASC, "label"));
-        when(userDomainService.searchDomainsPaged("api.sub.nulldns", pageable))
+        when(userDomainService.searchDomainsPaged("  api.sub.nulldns  ", pageable))
                 .thenReturn(new PageImpl<>(List.of(d1), pageable, 1));
         when(domainRecordRepository.findByUserDomainIdIn(List.of(10L)))
                 .thenReturn(List.of(r1));
@@ -162,7 +162,7 @@ class AdminServiceTest {
         // then
         assertThat(result.getContent()).hasSize(1);
         assertThat(result.getContent().get(0).fullDomain()).isEqualTo("api.sub.nulldns.top");
-        verify(userDomainService).searchDomainsPaged("api.sub.nulldns", pageable);
+        verify(userDomainService).searchDomainsPaged("  api.sub.nulldns  ", pageable);
     }
 
     @Test

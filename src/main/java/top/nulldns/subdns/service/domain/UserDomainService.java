@@ -118,11 +118,18 @@ public class UserDomainService {
     }
 
     public Page<UserDomain> searchDomainsPaged(String query, Pageable pageable) {
-        return userDomainRepository.searchByFullDomain(query, pageable);
+        if (query == null || query.isBlank()) {
+            return userDomainRepository.findAll(pageable);
+        }
+        return userDomainRepository.searchByFullDomain(escapeLikeQuery(query.trim()), pageable);
     }
 
-    public Page<UserDomain> getAllDomainsPaged(Pageable pageable) {
-        return userDomainRepository.findAll(pageable);
+    // SQL LIKE 와일드카드 문자(\, %, _)를 리터럴로 검색되도록 이스케이프
+    private String escapeLikeQuery(String query) {
+        return query
+                .replace("\\", "\\\\")
+                .replace("%", "\\%")
+                .replace("_", "\\_");
     }
 
     public void transferOwnership(FullDomain fullDomain, User newOwner) {

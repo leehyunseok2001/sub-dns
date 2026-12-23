@@ -17,7 +17,7 @@ public class InstanceIdProvider {
     private final String instanceId;
 
     public InstanceIdProvider() {
-        this.instanceId = getLocalIpAddress();
+        this.instanceId = getLocalIpAddress() + "-" + UUID.randomUUID();
     }
 
     private String getLocalIpAddress() {
@@ -60,8 +60,8 @@ public class InstanceIdProvider {
             return InetAddress.getLocalHost().getHostAddress();
             
         } catch (Exception e) {
-            log.error("IP 주소를 가져오는데 실패했습니다. 임시로 UUID를 사용합니다.", e);
-            return UUID.randomUUID().toString();
+            log.error("IP 주소를 가져오는데 실패했습니다. unknown 접두사를 사용합니다.", e);
+            return "unknown";
         }
     }
 }

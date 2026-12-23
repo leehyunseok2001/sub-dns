@@ -72,10 +72,9 @@ public class PDNSService {
                 .defaultHeader("X-API-Key", pdnsProperties.getApiKey())
                 .build();
 
-        try {
-            this.refreshZones(false);
-        } catch (Exception e) {
-            log.error("초기 Zone Name 목록 갱신 중 에러 발생: {}", e.toString());
+        this.refreshZones(false);
+        if (this.cachedZones.isEmpty()) {
+            log.warn("초기 Zone 목록 갱신에 실패하여 기본 폴백 Zone(nulldns.top)을 적용합니다.");
             this.cachedZones = Set.of(DomainZone.of("nulldns.top"));
         }
     }
@@ -126,11 +125,7 @@ public class PDNSService {
             throw new IllegalArgumentException("사용자 ID가 비어있습니다.");
         }
 
-        String formattedContent = PDNSRecordValidator.formatContentByType(type, content.trim());
-        if (formattedContent == null || formattedContent.isBlank()) {
-            throw new IllegalArgumentException("옳바르지 않은 파라미터");
-        }
-        content = formattedContent.trim();
+        String trimmedContent = content.trim();
 
         // 1. 사용자 단위 락 획득 (사용자당 동시 요청 제어 - 최대 개수 초과 방지)
         String userLockKey = LOCK_KEY_PREFIX + "user:" + userId;
@@ -193,10 +188,11 @@ public class PDNSService {
                 if (!isAdmin && isNewDomain && !isNotOverMaxDomains(user)) {
                     throw new IllegalStateException("최대 도메인 수 초과");
                 }
-                // 파라미터 체크
-                if (!PDNSRecordValidator.validate(type, content, isAdmin)) {
+                // 파라미터 체크 (원문 기준 검증 후 포맷팅)
+                if (!PDNSRecordValidator.validate(type, trimmedContent, isAdmin)) {
                     throw new IllegalArgumentException("옳바르지 않은 파라미터");
                 }
+                content = PDNSRecordValidator.formatContentByType(type, trimmedContent);
                 // 도메인(라벨) 체크
                 if (!isAdmin && isNewDomain && !PDNSRecordValidator.isValidLabel(fullDomain.label())) {
                     throw new IllegalArgumentException("옳바르지 않은 서브 도메인");
@@ -628,7 +624,9 @@ public class PDNSService {
                     .changeType(action.name());
 
             if (actionIsReplace) {
-                builder = builder.records(List.of(PDNSDto.Record.builder().content(domainRecord.getContent()).build()));
+                builder = builder
+                        .ttl(domainRecord.getTtl())
+                        .records(List.of(PDNSDto.Record.builder().content(domainRecord.getContent()).build()));
             }
 
             zoneRrsetsMap.computeIfAbsent(zone, k -> new ArrayList<>()).add(builder.build());
@@ -669,10 +667,7 @@ public class PDNSService {
                         return;
                     }
 
-                    String errorBody = "";
-                    try {
-                        errorBody = new String(res.getBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
-                    } catch (Exception ignored) {}
+                    String errorBody = readErrorBody(res);
 
                     log.error("PowerDNS API 통신 에러 [상태: {}]: {}", res.getStatusCode(), errorBody);
                     throw new IllegalStateException("PowerDNS API 통신 중 에러 발생: " + res.getStatusCode() + " - " + errorBody);
@@ -728,10 +723,7 @@ public class PDNSService {
         restClient.put().uri("/zones/{zone}/notify", zone.toFqdn())
                 .retrieve()
                 .onStatus(HttpStatusCode::isError, (req, res) -> {
-                    String errorBody = "";
-                    try {
-                        errorBody = new String(res.getBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
-                    } catch (Exception ignored) {}
+                    String errorBody = readErrorBody(res);
                     log.error("{} 구역 NOTIFY 전송 실패 [상태: {}]: {}", zone, res.getStatusCode(), errorBody);
                 })
                 .toBodilessEntity();

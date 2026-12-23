@@ -2,6 +2,7 @@ package top.nulldns.subdns.util;
 
 import java.net.Inet6Address;
 import java.net.InetAddress;
+import java.nio.charset.StandardCharsets;
 import java.util.Set;
 import java.util.regex.Pattern;
 import top.nulldns.subdns.common.vo.DomainLabel;
@@ -11,8 +12,8 @@ public class PDNSRecordValidator {
 
     private static final Pattern IPV4_PATTERN = Pattern.compile(
             "^(([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\\.){3}([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])$");
-    private static final Pattern DOMAIN_PATTERN = Pattern.compile(  // CNAME용
-            "^(?!-)(?!.*--)[A-Za-z0-9-]{1,63}(?<!-)(\\.[A-Za-z0-9-]{1,63})*\\.?$"
+    private static final Pattern DOMAIN_PATTERN = Pattern.compile(  // CNAME용 (최소 2라벨, 각 라벨 하이픈 시작/끝 금지)
+            "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$"
     );
     private static final Pattern LABEL_PATTERN = Pattern.compile(
             "^(?!-)(?!.*--)[a-z0-9-]{4,63}(?<!-)$"
@@ -57,9 +58,6 @@ public class PDNSRecordValidator {
     );
 
     public static boolean isValidLabel(DomainLabel label) {
-        if (label == null) {
-            return false;
-        }
         String value = label.value();
         if (EXACT_BLOCK_WORDS.contains(value)) {
             return false;
@@ -74,10 +72,6 @@ public class PDNSRecordValidator {
 
 
     public static boolean validate(RecordType type, String content, boolean isAdmin) {
-        if (type == null || content == null) {
-            return false;
-        }
-
         return switch (type) {
             case A -> isIPv4(content);
             case AAAA -> isIPv6(content);
@@ -91,9 +85,13 @@ public class PDNSRecordValidator {
     }
 
     public static boolean isIPv6(String ip) {
+        if (!ip.contains(":") || ip.contains("[") || ip.contains("]") || ip.contains("%")) {
+            return false;
+        }
+        if (ip.chars().anyMatch(Character::isWhitespace)) {
+            return false;
+        }
         try {
-            if (!ip.contains(":")) return false;
-
             return InetAddress.getByName(ip) instanceof Inet6Address;
         } catch (Exception e) {
             return false;
@@ -101,19 +99,52 @@ public class PDNSRecordValidator {
     }
 
     public static boolean isValidDomainName(String content) {
-        if (content == null || content.length() > 253) return false;
-
-        String lowerContent = content.toLowerCase();
-
-        for (String domain : BLOCKED_CNAME_TARGETS) {
-            if (lowerContent.contains(domain)) return false;
+        String normalized = content.endsWith(".") ? content.substring(0, content.length() - 1) : content;
+        if (normalized.isEmpty() || normalized.length() > 253) {
+            return false;
         }
 
-        return DOMAIN_PATTERN.matcher(content).matches();
+        if (!DOMAIN_PATTERN.matcher(normalized).matches()) {
+            return false;
+        }
+
+        String lowerContent = normalized.toLowerCase();
+        for (String blocked : BLOCKED_CNAME_TARGETS) {
+            if (lowerContent.equals(blocked) || lowerContent.endsWith("." + blocked)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     public static boolean isValidTxt(String txt) {
-        return txt.length() <= 255;
+        String raw = stripOuterQuotes(txt);
+        if (raw.isEmpty()) {
+            return false;
+        }
+
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (c < 0x20 || c == 0x7F) {
+                return false;
+            }
+        }
+
+        return raw.getBytes(StandardCharsets.UTF_8).length <= 255;
+    }
+
+    // 외곽에 중첩된 큰따옴표(")나 작은따옴표(')를 원문만 남을 때까지 제거
+    private static String stripOuterQuotes(String value) {
+        String trimmed = value;
+        while ((trimmed.startsWith("\"") && trimmed.endsWith("\"")) ||
+               (trimmed.startsWith("'") && trimmed.endsWith("'"))) {
+            if (trimmed.length() < 2) {
+                break;
+            }
+            trimmed = trimmed.substring(1, trimmed.length() - 1).trim();
+        }
+        return trimmed;
     }
 
     /**
@@ -123,30 +154,13 @@ public class PDNSRecordValidator {
      * @return String 포맷팅된 레코드 값
      */
     public static String formatContentByType(RecordType type, String content) {
-        if (content == null || content.isBlank() || type == null) {
-            return content;
-        }
-
         return switch (type) {
             case TXT -> {
-                String trimmed = content.trim();
-
-                // 외곽에 중첩된 큰따옴표(")나 작은따옴표(')를 알맹이만 남을 때까지 반복해서 제거
-                while ((trimmed.startsWith("\"") && trimmed.endsWith("\"")) ||
-                       (trimmed.startsWith("'") && trimmed.endsWith("'"))) {
-                    if (trimmed.length() < 2) break;
-                    trimmed = trimmed.substring(1, trimmed.length() - 1).trim();
-                }
-
-                // 내용물 내부에 포함된 큰따옴표는 이스케이프(\") 처리 (이미 이스케이프된 \" 제외)
-                String escaped = trimmed.replaceAll("(?<!\\\\)\"", "\\\\\"");
-
+                String raw = stripOuterQuotes(content);
+                String escaped = raw.replace("\\", "\\\\").replace("\"", "\\\"");
                 yield "\"" + escaped + "\"";
             }
-            case CNAME -> {
-                String trimmed = content.trim();
-                yield trimmed.endsWith(".") ? trimmed : trimmed + ".";
-            }
+            case CNAME -> content.endsWith(".") ? content : content + ".";
             case A, AAAA -> content;
         };
     }

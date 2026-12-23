@@ -132,7 +132,6 @@ class PDNSRecordValidatorTest {
         assertThat(PDNSRecordValidator.isValidLabel(DomainLabel.of("WWW"))).isFalse();
         assertThat(PDNSRecordValidator.isValidLabel(DomainLabel.of("myadmin"))).isFalse();
         assertThat(PDNSRecordValidator.isValidLabel(DomainLabel.of("a"))).isFalse();
-        assertThat(PDNSRecordValidator.isValidLabel(null)).isFalse();
 
         // 일반 사용자는 다단계·와일드카드·하이픈 시작/끝을 여전히 차단해야 한다
         assertThat(PDNSRecordValidator.isValidLabel(DomainLabel.of("a.b"))).isFalse();
@@ -143,8 +142,8 @@ class PDNSRecordValidatorTest {
     }
 
     @Test
-    @DisplayName("validate(RecordType, content, isAdmin): 타입별 유효성 검증 및 null 안전성을 보장한다")
-    void validate_WithRecordType_ValidatesPerTypeAndNullSafely() {
+    @DisplayName("validate(RecordType, content, isAdmin): 타입별 유효성 검증을 수행한다")
+    void validate_WithRecordType_ValidatesPerType() {
         assertThat(PDNSRecordValidator.validate(RecordType.A, "1.2.3.4", false)).isTrue();
         assertThat(PDNSRecordValidator.validate(RecordType.A, "invalid-ip", false)).isFalse();
 
@@ -157,10 +156,6 @@ class PDNSRecordValidatorTest {
 
         assertThat(PDNSRecordValidator.validate(RecordType.TXT, "a".repeat(255), false)).isTrue();
         assertThat(PDNSRecordValidator.validate(RecordType.TXT, "a".repeat(256), false)).isFalse();
-
-        assertThat(PDNSRecordValidator.validate((RecordType) null, "1.2.3.4", false)).isFalse();
-        assertThat(PDNSRecordValidator.validate(RecordType.A, null, false)).isFalse();
-        assertThat(PDNSRecordValidator.validate(RecordType.TXT, null, false)).isFalse();
     }
 
     @Test
@@ -176,9 +171,33 @@ class PDNSRecordValidatorTest {
                 .isEqualTo("1.2.3.4");
         assertThat(PDNSRecordValidator.formatContentByType(RecordType.AAAA, "::1"))
                 .isEqualTo("::1");
-        assertThat(PDNSRecordValidator.formatContentByType((RecordType) null, "1.2.3.4"))
-                .isEqualTo("1.2.3.4");
-        assertThat(PDNSRecordValidator.formatContentByType(RecordType.TXT, "   "))
-                .isEqualTo("   ");
+    }
+
+    @Test
+    @DisplayName("BUG-S1-14~17: IPv6 특수 표기 거부, TXT UTF-8/제어문자/이스케이프, 도메인 호스트 경계 검증")
+    void shouldValidateEdgeCasesForIpv6TxtAndCname() {
+        // IPv6 특수 표기([ ], %, 공백) 거부 및 정상 IPv6 허용
+        assertThat(PDNSRecordValidator.isIPv6("[2001:db8::1]")).isFalse();
+        assertThat(PDNSRecordValidator.isIPv6("fe80::1%eth0")).isFalse();
+        assertThat(PDNSRecordValidator.isIPv6("2001:db8::1 ")).isFalse();
+        assertThat(PDNSRecordValidator.isIPv6("2001:db8::1")).isTrue();
+
+        // TXT: 빈 값/따옴표만/제어문자/UTF-8 255바이트 초과 차단, 백슬래시+따옴표 이스케이프 순서 검증
+        assertThat(PDNSRecordValidator.isValidTxt("")).isFalse();
+        assertThat(PDNSRecordValidator.isValidTxt("\"\"")).isFalse();
+        assertThat(PDNSRecordValidator.isValidTxt("line1\nline2")).isFalse();
+        assertThat(PDNSRecordValidator.isValidTxt("가".repeat(86))).isFalse(); // 258 bytes
+        assertThat(PDNSRecordValidator.isValidTxt("가".repeat(85))).isTrue();  // 255 bytes
+        assertThat(PDNSRecordValidator.formatContentByType(RecordType.TXT, "a\\b\"c"))
+                .isEqualTo("\"a\\\\b\\\"c\"");
+
+        // CNAME 도메인: 단일 라벨/하이픈 시작·끝 차단, 퓨니코드·호스트 경계 외 유사 문자열 허용
+        assertThat(PDNSRecordValidator.isValidDomainName("localhost")).isFalse();
+        assertThat(PDNSRecordValidator.isValidDomainName("sub.-bad.com")).isFalse();
+        assertThat(PDNSRecordValidator.isValidDomainName("sub.bad-.com")).isFalse();
+        assertThat(PDNSRecordValidator.isValidDomainName("xn--example.com.")).isTrue();
+        assertThat(PDNSRecordValidator.isValidDomainName("mygithub.io.example.com")).isTrue();
+        assertThat(PDNSRecordValidator.isValidDomainName("github.io")).isFalse();
+        assertThat(PDNSRecordValidator.isValidDomainName("app.github.io.")).isFalse();
     }
 }

@@ -1,14 +1,15 @@
 package top.nulldns.subdns.service.facade;
 
 import com.sun.net.httpserver.HttpServer;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.web.client.RestClient;
 import top.nulldns.subdns.common.vo.DomainZone;
 import top.nulldns.subdns.config.StorageProperties;
 import top.nulldns.subdns.service.infra.InstanceIdProvider;
@@ -26,15 +27,24 @@ import static org.mockito.BDDMockito.given;
 @ExtendWith(MockitoExtension.class)
 class ExpirationDomainDateServiceTest {
 
-    @Mock
     private StorageProperties storageProperties;
     @Mock
     private StringRedisTemplate stringRedisTemplate;
     @Mock
     private InstanceIdProvider instanceIdProvider;
 
-    @InjectMocks
     private ExpirationDomainDateService expirationDomainDateService;
+
+    @BeforeEach
+    void setUp() {
+        storageProperties = new StorageProperties();
+        expirationDomainDateService = new ExpirationDomainDateService(
+                storageProperties,
+                stringRedisTemplate,
+                instanceIdProvider,
+                RestClient.builder()
+        );
+    }
 
     @Test
     @DisplayName("getDomainExpiryDate: 정규화된 DomainZone 키로 만료일을 조회한다")
@@ -80,7 +90,7 @@ class ExpirationDomainDateServiceTest {
         });
         server.start();
         try {
-            given(storageProperties.getStaticUrl()).willReturn("http://127.0.0.1:" + server.getAddress().getPort());
+            storageProperties.setStaticUrl("http://127.0.0.1:" + server.getAddress().getPort() + "///");
 
             expirationDomainDateService.refreshMaxDomainDates(false);
 
@@ -115,7 +125,7 @@ class ExpirationDomainDateServiceTest {
         });
         server.start();
         try {
-            given(storageProperties.getStaticUrl()).willReturn("http://127.0.0.1:" + server.getAddress().getPort());
+            storageProperties.setStaticUrl("http://127.0.0.1:" + server.getAddress().getPort());
 
             expirationDomainDateService.refreshMaxDomainDates(false);
 

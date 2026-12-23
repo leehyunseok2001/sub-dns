@@ -1,35 +1,50 @@
 package top.nulldns.subdns.service.facade;
 
 import jakarta.annotation.PostConstruct;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.http.HttpMethod;
-import org.springframework.http.ResponseEntity;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
-import org.springframework.web.client.RestTemplate;
+import org.springframework.web.client.RestClient;
 import top.nulldns.subdns.common.vo.DomainZone;
 import top.nulldns.subdns.config.StorageProperties;
 import top.nulldns.subdns.config.finalconfig.Event;
 import top.nulldns.subdns.config.finalconfig.PubSubChannel;
 import top.nulldns.subdns.service.infra.InstanceIdProvider;
 
+import java.time.Duration;
 import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.Map;
-import java.util.Objects;
 
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class ExpirationDomainDateService {
+    private static final Duration HTTP_TIMEOUT = Duration.ofSeconds(5);
+
     private final StorageProperties storageProperties;
     private final StringRedisTemplate stringRedisTemplate;
     private final InstanceIdProvider instanceIdProvider;
+    private final RestClient restClient;
 
     private volatile Map<DomainZone, LocalDate> expiryDatesMap = Map.of();
+
+    public ExpirationDomainDateService(
+            StorageProperties storageProperties,
+            StringRedisTemplate stringRedisTemplate,
+            InstanceIdProvider instanceIdProvider,
+            RestClient.Builder restClientBuilder
+    ) {
+        this.storageProperties = storageProperties;
+        this.stringRedisTemplate = stringRedisTemplate;
+        this.instanceIdProvider = instanceIdProvider;
+        SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
+        requestFactory.setConnectTimeout(HTTP_TIMEOUT);
+        requestFactory.setReadTimeout(HTTP_TIMEOUT);
+        this.restClient = restClientBuilder.requestFactory(requestFactory).build();
+    }
 
     @PostConstruct
     private void init() {
@@ -71,13 +86,17 @@ public class ExpirationDomainDateService {
     }
 
     private Map<DomainZone, LocalDate> getRefreshExpiryDatesMap() {
-        RestTemplate restTemplate = new RestTemplate();
-        String url = storageProperties.getStaticUrl() + "/domains.json";
-        ResponseEntity<Map<String, String>> responseEntity =
-                restTemplate.exchange(url, HttpMethod.GET, null, new ParameterizedTypeReference<>() {});
-        Map<String, String> response = responseEntity.getBody();
+        String baseUrl = storageProperties.getStaticUrl();
+        if (baseUrl.isEmpty()) {
+            throw new IllegalStateException("storage.static-url 설정이 비어있습니다.");
+        }
+        String url = baseUrl + "domains.json";
+        Map<String, String> response = restClient.get()
+                .uri(url)
+                .retrieve()
+                .body(new ParameterizedTypeReference<>() {});
 
-        if (response == null || Objects.requireNonNull(response).isEmpty()) {
+        if (response == null || response.isEmpty()) {
             throw new RuntimeException("갱신하고자 받은 domains.json 내용이 비어있습니다");
         }
 
