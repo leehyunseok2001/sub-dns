@@ -143,6 +143,9 @@ class DomainRecordRepositoryTest {
         record.updateContent("newtarget.domain.com");
         assertThat(record.getContent()).isEqualTo("newtarget.domain.com");
 
+        record.updateTtl(300);
+        assertThat(record.getTtl()).isEqualTo(300);
+
         record.changeStatus(Status.ACTIVE);
         assertThat(record.getStatus()).isEqualTo(Status.ACTIVE);
 

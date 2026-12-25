@@ -72,6 +72,8 @@ class PDNSServiceTest {
     private StringRedisTemplate stringRedisTemplate;
     @Mock
     private InstanceIdProvider instanceIdProvider;
+    @Mock
+    private top.nulldns.subdns.service.domain.DailyMetricService dailyMetricService;
 
     private PDNSService pdnsService;
     private MockRestServiceServer mockServer;
@@ -91,7 +93,8 @@ class PDNSServiceTest {
                 pdnsProperties,
                 expirationDomainDateService,
                 stringRedisTemplate,
-                instanceIdProvider
+                instanceIdProvider,
+                dailyMetricService
         );
 
         // cachedZones에 "nulldns.top" 주입
@@ -1253,5 +1256,78 @@ class PDNSServiceTest {
         assertThat(rrsets.get(1).getType()).isEqualTo("A");
         assertThat(rrsets.get(1).getRecords().get(0).getContent()).isEqualTo("1.2.3.4");
         mockServer.verify();
+    }
+
+    @Test
+    @DisplayName("syncRecordTtlInPDNS: 단건 레코드의 변경된 TTL을 PowerDNS에 REPLACE로 즉시 동기화한다")
+    void syncRecordTtlInPDNS_Success() {
+        User owner = User.builder().id(1L).build();
+        UserDomain domain = UserDomain.builder().id(10L).user(owner).label("ttltest").zone("nulldns.top").status(Status.ACTIVE).build();
+        DomainRecord record = DomainRecord.builder()
+                .id(100L)
+                .userDomain(domain)
+                .recordType(RecordType.A)
+                .content("203.0.113.10")
+                .ttl(300)
+                .status(Status.ACTIVE)
+                .build();
+
+        mockServer.expect(requestTo("http://mock-pdns:8081/api/v1/servers/localhost/zones/nulldns.top."))
+                .andExpect(method(HttpMethod.PATCH))
+                .andExpect(jsonPath("$.rrsets.length()").value(1))
+                .andExpect(jsonPath("$.rrsets[0].name").value("ttltest.nulldns.top."))
+                .andExpect(jsonPath("$.rrsets[0].type").value("A"))
+                .andExpect(jsonPath("$.rrsets[0].ttl").value(300))
+                .andExpect(jsonPath("$.rrsets[0].changetype").value("REPLACE"))
+                .andExpect(jsonPath("$.rrsets[0].records[0].content").value("203.0.113.10"))
+                .andRespond(withStatus(HttpStatus.NO_CONTENT));
+        mockServer.expect(requestTo("http://mock-pdns:8081/api/v1/servers/localhost/zones/nulldns.top./notify"))
+                .andExpect(method(HttpMethod.PUT))
+                .andRespond(withStatus(HttpStatus.OK));
+
+        pdnsService.syncRecordTtlInPDNS(record);
+
+        mockServer.verify();
+        verify(dailyMetricService).incrementRecordChange(any(LocalDate.class));
+    }
+
+    @Test
+    @DisplayName("syncRecordTtlInPDNS: PowerDNS PATCH 실패 시 IllegalStateException을 전파한다")
+    void syncRecordTtlInPDNS_Failure_ThrowsIllegalStateException() {
+        User owner = User.builder().id(1L).build();
+        UserDomain domain = UserDomain.builder().id(10L).user(owner).label("ttlfail").zone("nulldns.top").status(Status.ACTIVE).build();
+        DomainRecord record = DomainRecord.builder()
+                .id(101L)
+                .userDomain(domain)
+                .recordType(RecordType.A)
+                .content("203.0.113.11")
+                .ttl(300)
+                .status(Status.ACTIVE)
+                .build();
+
+        mockServer.expect(requestTo("http://mock-pdns:8081/api/v1/servers/localhost/zones/nulldns.top."))
+                .andExpect(method(HttpMethod.PATCH))
+                .andRespond(withStatus(HttpStatus.INTERNAL_SERVER_ERROR).body("pdns error"));
+
+        assertThatThrownBy(() -> pdnsService.syncRecordTtlInPDNS(record))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("TTL 동기화");
+
+        mockServer.verify();
+    }
+
+    @Test
+    @DisplayName("deleteUserDomains: 삭제 완료된 도메인 수만큼 DailyMetricService.incrementDeletedOrExpired를 기록한다")
+    void deleteUserDomains_RecordsDeletedOrExpiredMetrics() {
+        User owner = User.builder().id(1L).build();
+        UserDomain d1 = UserDomain.builder().id(10L).user(owner).label("del1").zone("nulldns.top").status(Status.ACTIVE).build();
+        UserDomain d2 = UserDomain.builder().id(11L).user(owner).label("del2").zone("nulldns.top").status(Status.ACTIVE).build();
+        given(domainRecordService.getRecordsByDomain(d1)).willReturn(List.of());
+        given(domainRecordService.getRecordsByDomain(d2)).willReturn(List.of());
+
+        List<UserDomain> deleted = pdnsService.deleteUserDomains(List.of(d1, d2));
+
+        assertThat(deleted).hasSize(2);
+        verify(dailyMetricService, times(2)).incrementDeletedOrExpired(any(LocalDate.class));
     }
 }

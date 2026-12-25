@@ -31,6 +31,9 @@ class UserServiceTest {
     @Mock
     private CheckAdminService checkAdminService;
 
+    @Mock
+    private DailyMetricService dailyMetricService;
+
     @InjectMocks
     private UserService userService;
 
@@ -101,6 +104,7 @@ class UserServiceTest {
         User captured = captor.getValue();
         assertThat(captured.getProvider()).isEqualTo("GITHUB");
         assertThat(captured.getProviderId()).isEqualTo("test-id");
+        verify(dailyMetricService).incrementNewUser(any(java.time.LocalDate.class));
     }
 
     @Test
@@ -342,5 +346,30 @@ class UserServiceTest {
         // then
         assertThat(bannedCount).isEqualTo(2L);
         verify(userRepository).countByStatus(UserStatus.BANNED);
+    }
+
+    @Test
+    @DisplayName("searchUsersPaged: 필터 정규화 및 domainCount/createdAt 정렬 라우팅 검증")
+    void searchUsersPaged_RoutesSortingAndNormalizesFilters() {
+        org.springframework.data.domain.Page<User> emptyPage = org.springframework.data.domain.Page.empty();
+        given(userRepository.searchUsersAdminOrderByDomainCountDesc(
+                "100\\%", UserStatus.ACTIVE, "github", "ADMIN",
+                org.springframework.data.domain.PageRequest.of(0, 10)))
+                .willReturn(emptyPage);
+
+        userService.searchUsersPaged(" 100% ", "ACTIVE", "github", "ADMIN", 0, 10, "domainCount,desc");
+
+        verify(userRepository).searchUsersAdminOrderByDomainCountDesc(
+                "100\\%", UserStatus.ACTIVE, "github", "ADMIN",
+                org.springframework.data.domain.PageRequest.of(0, 10));
+    }
+
+    @Test
+    @DisplayName("searchUsersPaged: 잘못된 status 또는 role 입력 시 IllegalArgumentException 발생")
+    void searchUsersPaged_InvalidFilter_ThrowsIllegalArgument() {
+        assertThatThrownBy(() -> userService.searchUsersPaged(null, "UNKNOWN", "ALL", "ALL", 0, 10, "createdAt,desc"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> userService.searchUsersPaged(null, "ALL", "ALL", "SUPERADMIN", 0, 10, "createdAt,desc"))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 }

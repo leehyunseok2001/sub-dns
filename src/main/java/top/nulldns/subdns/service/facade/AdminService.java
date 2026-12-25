@@ -11,6 +11,7 @@ import top.nulldns.subdns.common.vo.RecordType;
 import top.nulldns.subdns.config.finalconfig.Status;
 import top.nulldns.subdns.config.finalconfig.UserStatus;
 import top.nulldns.subdns.dto.AdminDomainDto;
+import top.nulldns.subdns.dto.AdminStatsOverviewDto;
 import top.nulldns.subdns.dto.AdminSyncDto;
 import top.nulldns.subdns.dto.AdminUserDto;
 import top.nulldns.subdns.dto.PDNSDto;
@@ -18,6 +19,7 @@ import top.nulldns.subdns.entity.DomainRecord;
 import top.nulldns.subdns.entity.User;
 import top.nulldns.subdns.entity.UserDomain;
 import top.nulldns.subdns.repository.DomainRecordRepository;
+import top.nulldns.subdns.service.domain.DailyMetricService;
 import top.nulldns.subdns.service.domain.DomainRecordService;
 import top.nulldns.subdns.service.domain.UserDomainService;
 import top.nulldns.subdns.service.domain.UserService;
@@ -39,14 +41,20 @@ public class AdminService {
     private final PDNSService pdnsService;
     private final DomainRecordRepository domainRecordRepository;
     private final LockService lockService;
+    private final DailyMetricService dailyMetricService;
 
     // --- 통계 ---
     public Map<String, Object> getStatistics() {
-        Map<String, Object> stats = new HashMap<>();
+        Map<String, Object> stats = new LinkedHashMap<>();
+        int totalZones = pdnsService.getCachedZones().size();
         stats.put("totalUsers", userService.getTotalCount());
         stats.put("bannedUsers", userService.getBannedCount());
+        stats.put("deletePendingUsers", userService.getDeletePendingCount());
+        stats.put("todayNewUsers", userService.getTodayNewUserCount());
         stats.put("totalDomains", userDomainService.getTotalDomainCount());
-        stats.put("zones", pdnsService.getCachedZones().size());
+        stats.put("expiringSoonDomains", userDomainService.getExpiringSoonDomainCount());
+        stats.put("totalZones", totalZones);
+        stats.put("zones", totalZones);
 
         List<Object[]> recordStats = domainRecordService.getRecordTypeStats();
         Map<String, Long> recordTypeCounts = new HashMap<>();
@@ -59,9 +67,44 @@ public class AdminService {
         return stats;
     }
 
+    // 기간별(일·주·월·연) 통계 및 분포 조회
+    public AdminStatsOverviewDto getStatsOverview(String period) {
+        return dailyMetricService.buildOverview(period);
+    }
+
     // --- 유저 관리 ---
+    // 관리자용 사용자 목록 페이징 조회 (권한·보유 도메인 수 함께 매핑)
+    public Page<AdminUserDto> searchUsersPaged(
+            String query,
+            String status,
+            String provider,
+            String role,
+            int page,
+            int size,
+            String sort
+    ) {
+        Page<User> users = userService.searchUsersPaged(query, status, provider, role, page, size, sort);
+        List<Long> userIds = users.getContent().stream().map(User::getId).toList();
+        Map<Long, Long> domainCounts = userDomainService.getOwnedDomainCountsByUserIds(userIds);
+
+        return users.map(u -> new AdminUserDto(
+                u.getId(),
+                u.getProvider(),
+                u.getProviderId(),
+                u.getMaxDomains(),
+                u.isBanned(),
+                u.getStatus(),
+                userService.isAdmin(u.getId()),
+                domainCounts.getOrDefault(u.getId(), 0L),
+                u.getCreatedAt(),
+                u.getUpdatedAt()
+        ));
+    }
+
     public List<AdminUserDto> searchUsers(String query) {
         List<User> users = (query == null || query.isBlank()) ? userService.getAllUsers() : userService.searchUsers(query);
+        List<Long> userIds = users.stream().map(User::getId).toList();
+        Map<Long, Long> domainCounts = userDomainService.getOwnedDomainCountsByUserIds(userIds);
 
         return users.stream()
                 .map(u -> new AdminUserDto(
@@ -71,6 +114,8 @@ public class AdminService {
                         u.getMaxDomains(),
                         u.isBanned(),
                         u.getStatus(),
+                        userService.isAdmin(u.getId()),
+                        domainCounts.getOrDefault(u.getId(), 0L),
                         u.getCreatedAt(),
                         u.getUpdatedAt()
                 ))
@@ -88,20 +133,123 @@ public class AdminService {
     // --- 도메인 관리 ---
     public Page<AdminDomainDto> searchDomainsPaged(String query, Pageable pageable) {
         Page<UserDomain> domains = userDomainService.searchDomainsPaged(query, pageable);
-        Map<Long, List<DomainRecord>> recordsMap = fetchRecordsGroupedByDomainId(domains.getContent());
-        return domains.map(d -> AdminDomainDto.from(d, recordsMap.getOrDefault(d.getId(), List.of())));
+        return mapDomainPageToDto(domains);
+    }
+
+    // 관리자용 도메인 목록 복합 필터·정렬 페이징 조회
+    public Page<AdminDomainDto> searchDomainsPaged(
+            String query,
+            String quick,
+            String zone,
+            String recordType,
+            Long ownerId,
+            int page,
+            int size,
+            String sort
+    ) {
+        Page<UserDomain> domains = userDomainService.searchDomainsAdmin(
+                query, quick, zone, recordType, ownerId, page, size, sort
+        );
+        return mapDomainPageToDto(domains);
+    }
+
+    // 도메인 빠른 상태 탭별 건수 조회
+    public Map<String, Long> getDomainCounts(Long ownerId) {
+        return userDomainService.getDomainQuickCounts(ownerId);
     }
 
     public List<AdminDomainDto> getDomainsByUser(Long userId) {
         List<UserDomain> userDomains = userDomainService.getUserDomains(userId);
         Map<Long, List<DomainRecord>> recordsMap = fetchRecordsGroupedByDomainId(userDomains);
+        Map<Long, Long> ownerCounts = fetchOwnerDomainCounts(userDomains);
         return userDomains.stream()
-                .map(d -> AdminDomainDto.from(d, recordsMap.getOrDefault(d.getId(), List.of())))
+                .map(d -> AdminDomainDto.from(
+                        d,
+                        recordsMap.getOrDefault(d.getId(), List.of()),
+                        d.getUser() != null ? ownerCounts.getOrDefault(d.getUser().getId(), 0L) : 0L
+                ))
                 .toList();
+    }
+
+    // 도메인 페이지에 레코드 목록·소유자 보유 건수 일괄 매핑
+    private Page<AdminDomainDto> mapDomainPageToDto(Page<UserDomain> domains) {
+        Map<Long, List<DomainRecord>> recordsMap = fetchRecordsGroupedByDomainId(domains.getContent());
+        Map<Long, Long> ownerCounts = fetchOwnerDomainCounts(domains.getContent());
+        return domains.map(d -> AdminDomainDto.from(
+                d,
+                recordsMap.getOrDefault(d.getId(), List.of()),
+                d.getUser() != null ? ownerCounts.getOrDefault(d.getUser().getId(), 0L) : 0L
+        ));
+    }
+
+    // 현재 페이지 도메인 소유자들의 보유 도메인 수 배치 조회
+    private Map<Long, Long> fetchOwnerDomainCounts(List<UserDomain> domains) {
+        if (domains.isEmpty()) {
+            return Map.of();
+        }
+        List<Long> ownerIds = domains.stream()
+                .map(UserDomain::getUser)
+                .filter(Objects::nonNull)
+                .map(User::getId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        if (ownerIds.isEmpty()) {
+            return Map.of();
+        }
+        return userDomainService.getOwnedDomainCountsByUserIds(ownerIds);
     }
 
     public void updateExpiryDate(Long domainId, LocalDate newExpiryDate) {
         userDomainService.updateExpiryDate(domainId, newExpiryDate);
+    }
+
+    // 단건 레코드 TTL 수정: 60~86400 검증 -> 도메인 분산 락 -> 소속 검증 -> DB 반영 -> PDNS 동기화(실패 시 원복)
+    public void updateRecordTtl(Long domainId, Long recordId, int ttl) {
+        if (ttl < 60 || ttl > 86400) {
+            throw new IllegalArgumentException("TTL은 60초 이상 86400초 이하로 입력해야 합니다.");
+        }
+
+        UserDomain domain = userDomainService.getUserDomainById(domainId);
+        if (domain == null) {
+            throw new NoSuchElementException("존재하지 않는 도메인입니다.");
+        }
+
+        String lockKey = LockService.domainLockKey(domain.toFullDomain());
+        String lockValue = lockService.lock(lockKey);
+        try {
+            UserDomain targetDomain = userDomainService.getUserDomainById(domainId);
+            if (targetDomain == null) {
+                throw new NoSuchElementException("존재하지 않는 도메인입니다.");
+            }
+            if (targetDomain.getStatus() == Status.DELETE_PENDING) {
+                throw new IllegalStateException("삭제 대기 중인 도메인의 TTL은 수정할 수 없습니다.");
+            }
+
+            DomainRecord record = domainRecordService.getRecordById(recordId)
+                    .orElseThrow(() -> new NoSuchElementException("존재하지 않는 레코드입니다."));
+            if (record.getUserDomain() == null || !Objects.equals(record.getUserDomain().getId(), domainId)) {
+                throw new IllegalArgumentException("해당 도메인에 속하지 않는 레코드입니다.");
+            }
+            if (record.getStatus() == Status.DELETE_PENDING) {
+                throw new IllegalStateException("삭제 대기 중인 레코드의 TTL은 수정할 수 없습니다.");
+            }
+
+            Integer previousTtl = record.getTtl();
+            domainRecordService.updateTtl(record, ttl);
+            try {
+                pdnsService.syncRecordTtlInPDNS(record);
+            } catch (RuntimeException e) {
+                try {
+                    domainRecordService.updateTtl(record, previousTtl != null ? previousTtl : 3600);
+                } catch (Exception rollbackEx) {
+                    log.error("TTL 동기화 실패 후 DB 원복 실패 (recordId={}): {}", recordId, rollbackEx.toString());
+                }
+                throw e;
+            }
+        } finally {
+            lockService.unlock(lockKey, lockValue);
+        }
     }
 
     private Map<Long, List<DomainRecord>> fetchRecordsGroupedByDomainId(List<UserDomain> domains) {
@@ -198,6 +346,10 @@ public class AdminService {
 
             if (!userDomains.isEmpty()) {
                 userDomainService.deleteUserDomains(userDomains);
+                LocalDate today = LocalDate.now();
+                for (int i = 0; i < userDomains.size(); i++) {
+                    dailyMetricService.incrementDeletedOrExpired(today);
+                }
             }
             return true;
         } finally {

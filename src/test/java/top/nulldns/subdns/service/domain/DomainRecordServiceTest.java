@@ -341,4 +341,28 @@ class DomainRecordServiceTest {
         assertThat(userDomain.getRecords()).isEmpty();
         verify(domainRecordRepository).deleteAll(List.of(r1, r2));
     }
+
+    @Test
+    @DisplayName("getRecordById: id로 레코드를 단건 조회한다")
+    void getRecordById_ReturnsOptional() {
+        DomainRecord record = DomainRecord.builder().id(77L).recordType(RecordType.A).ttl(3600).build();
+        given(domainRecordRepository.findById(77L)).willReturn(Optional.of(record));
+
+        Optional<DomainRecord> result = domainRecordService.getRecordById(77L);
+
+        assertThat(result).isPresent();
+        assertThat(result.get().getId()).isEqualTo(77L);
+        verify(domainRecordRepository).findById(77L);
+    }
+
+    @Test
+    @DisplayName("updateTtl: 레코드 TTL을 변경하고 저장한다")
+    void updateTtl_UpdatesTtlAndSaves() {
+        DomainRecord record = DomainRecord.builder().id(77L).recordType(RecordType.A).ttl(3600).build();
+
+        domainRecordService.updateTtl(record, 300);
+
+        assertThat(record.getTtl()).isEqualTo(300);
+        verify(domainRecordRepository).save(record);
+    }
 }

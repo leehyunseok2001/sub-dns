@@ -333,4 +333,123 @@ class UserDomainRepositoryTest {
             assertThat(d.getUser().getProviderId()).isNotBlank();
         });
     }
+
+    @Test
+    @DisplayName("searchDomainsAdmin: 만료일(expiryDate) 실제 ASC/DESC + 2차 키 id ASC 정렬 및 fullDomain 정렬 검증")
+    void searchDomainsAdmin_ExpiryDateAscDescAndFullDomainSorting() {
+        LocalDate today = LocalDate.now();
+        UserDomain dLate = userDomainRepository.saveAndFlush(UserDomain.builder()
+                .user(testUser1).label("zeta").zone("nulldns.top")
+                .expiryDate(today.plusDays(90)).status(Status.ACTIVE).build());
+        UserDomain dMid1 = userDomainRepository.saveAndFlush(UserDomain.builder()
+                .user(testUser1).label("beta").zone("nulldns.top")
+                .expiryDate(today.plusDays(20)).status(Status.ACTIVE).build());
+        UserDomain dMid2 = userDomainRepository.saveAndFlush(UserDomain.builder()
+                .user(testUser2).label("alpha").zone("nulldns.top")
+                .expiryDate(today.plusDays(20)).status(Status.ACTIVE).build());
+        UserDomain dEarly = userDomainRepository.saveAndFlush(UserDomain.builder()
+                .user(testUser2).label("gamma").zone("dev.nulldns.top")
+                .expiryDate(today.minusDays(5)).status(Status.ACTIVE).build());
+        entityManager.clear();
+
+        // 1) expiryDate ASC + id ASC
+        Page<UserDomain> ascPage = userDomainRepository.searchDomainsAdmin(
+                null, null, null, null, null, today, today.plusDays(30),
+                PageRequest.of(0, 10, Sort.by(Sort.Order.asc("expiryDate"), Sort.Order.asc("id"))));
+        assertThat(ascPage.getContent()).extracting(UserDomain::getId)
+                .containsExactly(dEarly.getId(), dMid1.getId(), dMid2.getId(), dLate.getId());
+
+        // 2) expiryDate DESC + id ASC
+        Page<UserDomain> descPage = userDomainRepository.searchDomainsAdmin(
+                null, null, null, null, null, today, today.plusDays(30),
+                PageRequest.of(0, 10, Sort.by(Sort.Order.desc("expiryDate"), Sort.Order.asc("id"))));
+        assertThat(descPage.getContent()).extracting(UserDomain::getId)
+                .containsExactly(dLate.getId(), dMid1.getId(), dMid2.getId(), dEarly.getId());
+
+        // 3) fullDomain (label, zone) ASC / DESC
+        Page<UserDomain> domainAsc = userDomainRepository.searchDomainsAdmin(
+                null, null, null, null, null, today, today.plusDays(30),
+                PageRequest.of(0, 10, Sort.by(Sort.Order.asc("label"), Sort.Order.asc("zone"), Sort.Order.asc("id"))));
+        assertThat(domainAsc.getContent()).extracting(UserDomain::getFullDomain)
+                .containsExactly("alpha.nulldns.top", "beta.nulldns.top", "gamma.dev.nulldns.top", "zeta.nulldns.top");
+
+        Page<UserDomain> domainDesc = userDomainRepository.searchDomainsAdmin(
+                null, null, null, null, null, today, today.plusDays(30),
+                PageRequest.of(0, 10, Sort.by(Sort.Order.desc("label"), Sort.Order.desc("zone"), Sort.Order.asc("id"))));
+        assertThat(domainDesc.getContent()).extracting(UserDomain::getFullDomain)
+                .containsExactly("zeta.nulldns.top", "gamma.dev.nulldns.top", "beta.nulldns.top", "alpha.nulldns.top");
+    }
+
+    @Test
+    @DisplayName("searchDomainsAdmin & countDomainsByQuickStatus: quick/zone/recordType/ownerId/query 복합 필터 및 카운트 검증")
+    void searchDomainsAdmin_FiltersAndQuickCounts() {
+        LocalDate today = LocalDate.now();
+        LocalDate soonEnd = today.plusDays(30);
+
+        UserDomain activeFar = userDomainRepository.saveAndFlush(UserDomain.builder()
+                .user(testUser1).label("far").zone("nulldns.top")
+                .expiryDate(today.plusDays(120)).status(Status.ACTIVE).build());
+        UserDomain activeSoon = userDomainRepository.saveAndFlush(UserDomain.builder()
+                .user(testUser1).label("soon").zone("dev.nulldns.top")
+                .expiryDate(today.plusDays(10)).status(Status.ACTIVE).build());
+        UserDomain pendingDomain = userDomainRepository.saveAndFlush(UserDomain.builder()
+                .user(testUser2).label("pend").zone("nulldns.top")
+                .expiryDate(today.plusDays(60)).status(Status.UPDATE_PENDING).build());
+        UserDomain expiredDomain = userDomainRepository.saveAndFlush(UserDomain.builder()
+                .user(testUser2).label("old").zone("nulldns.top")
+                .expiryDate(today.minusDays(2)).status(Status.ACTIVE).build());
+
+        // 다중 레코드 추가 (행 중복 없이 1건만 반환되어야 함)
+        entityManager.persist(DomainRecord.builder()
+                .userDomain(activeFar).recordType(RecordType.A).content("203.0.113.10").ttl(3600).status(Status.ACTIVE).build());
+        entityManager.persist(DomainRecord.builder()
+                .userDomain(activeFar).recordType(RecordType.TXT).content("\"v=spf1 ~all\"").ttl(3600).status(Status.ACTIVE).build());
+        entityManager.persist(DomainRecord.builder()
+                .userDomain(activeSoon).recordType(RecordType.CNAME).content("target.example.org.").ttl(300).status(Status.ACTIVE).build());
+        entityManager.flush();
+        entityManager.clear();
+
+        PageRequest pr = PageRequest.of(0, 10, Sort.by(Sort.Order.asc("id")));
+
+        // quick 필터
+        assertThat(userDomainRepository.searchDomainsAdmin(null, "ACTIVE", null, null, null, today, soonEnd, pr).getContent())
+                .extracting(UserDomain::getLabel).containsExactly("far", "soon");
+        assertThat(userDomainRepository.searchDomainsAdmin(null, "SOON30", null, null, null, today, soonEnd, pr).getContent())
+                .extracting(UserDomain::getLabel).containsExactly("soon");
+        assertThat(userDomainRepository.searchDomainsAdmin(null, "PENDING", null, null, null, today, soonEnd, pr).getContent())
+                .extracting(UserDomain::getLabel).containsExactly("pend");
+        assertThat(userDomainRepository.searchDomainsAdmin(null, "EXPIRED", null, null, null, today, soonEnd, pr).getContent())
+                .extracting(UserDomain::getLabel).containsExactly("old");
+
+        // zone, recordType, ownerId, query(레코드 content / 소유자 providerId) 필터
+        assertThat(userDomainRepository.searchDomainsAdmin(null, null, "dev.nulldns.top", null, null, today, soonEnd, pr).getContent())
+                .extracting(UserDomain::getLabel).containsExactly("soon");
+        assertThat(userDomainRepository.searchDomainsAdmin(null, null, null, RecordType.TXT, null, today, soonEnd, pr).getContent())
+                .extracting(UserDomain::getLabel).containsExactly("far");
+        assertThat(userDomainRepository.searchDomainsAdmin("203.0.113", null, null, null, null, today, soonEnd, pr).getContent())
+                .extracting(UserDomain::getLabel).containsExactly("far");
+        assertThat(userDomainRepository.searchDomainsAdmin("20002", null, null, null, null, today, soonEnd, pr).getContent())
+                .extracting(UserDomain::getLabel).containsExactly("pend", "old");
+        assertThat(userDomainRepository.searchDomainsAdmin(null, null, null, null, testUser1.getId(), today, soonEnd, pr).getContent())
+                .extracting(UserDomain::getLabel).containsExactly("far", "soon");
+
+        // quick counts 전체 및 ownerId 기준
+        List<Object[]> allCounts = userDomainRepository.countDomainsByQuickStatus(null, today, soonEnd);
+        Object[] rowAll = allCounts.get(0);
+        assertThat(((Number) rowAll[0]).longValue()).isEqualTo(4L); // all
+        assertThat(((Number) rowAll[1]).longValue()).isEqualTo(2L); // active
+        assertThat(((Number) rowAll[2]).longValue()).isEqualTo(1L); // soon30
+        assertThat(((Number) rowAll[3]).longValue()).isEqualTo(1L); // pending
+        assertThat(((Number) rowAll[4]).longValue()).isEqualTo(1L); // expired
+
+        List<Object[]> owner1Counts = userDomainRepository.countDomainsByQuickStatus(testUser1.getId(), today, soonEnd);
+        Object[] rowOwner1 = owner1Counts.get(0);
+        assertThat(((Number) rowOwner1[0]).longValue()).isEqualTo(2L);
+        assertThat(((Number) rowOwner1[1]).longValue()).isEqualTo(2L);
+        assertThat(((Number) rowOwner1[2]).longValue()).isEqualTo(1L);
+        assertThat(((Number) rowOwner1[3]).longValue()).isEqualTo(0L);
+        assertThat(((Number) rowOwner1[4]).longValue()).isEqualTo(0L);
+
+        assertThat(userDomainRepository.countByExpiryDateBetween(today, soonEnd)).isEqualTo(1L);
+    }
 }

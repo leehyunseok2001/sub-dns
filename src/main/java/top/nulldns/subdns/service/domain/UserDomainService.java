@@ -5,11 +5,13 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 import top.nulldns.subdns.common.vo.DomainZone;
 import top.nulldns.subdns.common.vo.FullDomain;
+import top.nulldns.subdns.common.vo.RecordType;
 import top.nulldns.subdns.config.finalconfig.Status;
 import top.nulldns.subdns.config.finalconfig.UserStatus;
 import top.nulldns.subdns.entity.User;
@@ -19,7 +21,11 @@ import top.nulldns.subdns.service.facade.ExpirationDomainDateService;
 import top.nulldns.subdns.service.infra.LockService;
 
 import java.time.LocalDate;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Optional;
 
@@ -94,6 +100,20 @@ public class UserDomainService {
         return userDomainRepository.countByUserId(userId);
     }
 
+    // 여러 유저의 보유 도메인 수를 한 번에 배치 집계 (N+1 방지)
+    public Map<Long, Long> getOwnedDomainCountsByUserIds(List<Long> userIds) {
+        if (userIds == null || userIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, Long> counts = new HashMap<>();
+        for (Object[] row : userDomainRepository.countDomainsByUserIds(userIds)) {
+            if (row != null && row.length >= 2 && row[0] != null && row[1] != null) {
+                counts.put(((Number) row[0]).longValue(), ((Number) row[1]).longValue());
+            }
+        }
+        return counts;
+    }
+
     public boolean isOwnerOfDomain(User user, FullDomain fullDomain) {
         return userDomainRepository.existsByLabelAndZoneAndUser(fullDomain.labelValue(), fullDomain.zoneValue(), user);
     }
@@ -121,6 +141,135 @@ public class UserDomainService {
             return userDomainRepository.findAll(pageable);
         }
         return userDomainRepository.searchByFullDomain(escapeLikeQuery(query.trim()), pageable);
+    }
+
+    // 관리자용 도메인 복합 필터·정렬·페이징 조회
+    public Page<UserDomain> searchDomainsAdmin(
+            String query,
+            String quick,
+            String zone,
+            String recordType,
+            Long ownerId,
+            int page,
+            int size,
+            String sort
+    ) {
+        String normalizedQuery = (query == null || query.isBlank()) ? null : escapeLikeQuery(query.trim());
+        String normalizedQuick = parseQuickFilter(quick);
+        String normalizedZone = normalizeAllFilter(zone);
+        RecordType parsedRecordType = parseRecordTypeFilter(recordType);
+
+        int safePage = Math.max(0, page);
+        int safeSize = Math.min(Math.max(1, size), 100);
+        Sort resolvedSort = parseDomainSort(sort);
+
+        LocalDate today = LocalDate.now();
+        LocalDate soonEnd = today.plusDays(30);
+
+        return userDomainRepository.searchDomainsAdmin(
+                normalizedQuery,
+                normalizedQuick,
+                normalizedZone,
+                parsedRecordType,
+                ownerId,
+                today,
+                soonEnd,
+                PageRequest.of(safePage, safeSize, resolvedSort)
+        );
+    }
+
+    // 빠른 상태 탭별 도메인 건수 한 번에 집계 (소유자 필터 지원)
+    public Map<String, Long> getDomainQuickCounts(Long ownerId) {
+        LocalDate today = LocalDate.now();
+        LocalDate soonEnd = today.plusDays(30);
+        List<Object[]> rows = userDomainRepository.countDomainsByQuickStatus(ownerId, today, soonEnd);
+
+        long all = 0L;
+        long active = 0L;
+        long soon30 = 0L;
+        long pending = 0L;
+        long expired = 0L;
+        if (rows != null && !rows.isEmpty() && rows.get(0) != null && rows.get(0).length >= 5) {
+            Object[] row = rows.get(0);
+            all = toLong(row[0]);
+            active = toLong(row[1]);
+            soon30 = toLong(row[2]);
+            pending = toLong(row[3]);
+            expired = toLong(row[4]);
+        }
+
+        Map<String, Long> counts = new LinkedHashMap<>();
+        counts.put("all", all);
+        counts.put("active", active);
+        counts.put("soon30", soon30);
+        counts.put("pending", pending);
+        counts.put("expired", expired);
+        return counts;
+    }
+
+    // 오늘 기준 30일 이내 만료 예정 도메인 수 집계
+    public long getExpiringSoonDomainCount() {
+        LocalDate today = LocalDate.now();
+        return userDomainRepository.countByExpiryDateBetween(today, today.plusDays(30));
+    }
+
+    private long toLong(Object value) {
+        return value instanceof Number n ? n.longValue() : 0L;
+    }
+
+    private String normalizeAllFilter(String value) {
+        if (value == null || value.isBlank() || "ALL".equalsIgnoreCase(value.trim())) {
+            return null;
+        }
+        return value.trim();
+    }
+
+    private String parseQuickFilter(String quick) {
+        String normalized = normalizeAllFilter(quick);
+        if (normalized == null) {
+            return null;
+        }
+        String upper = normalized.toUpperCase(Locale.ROOT);
+        if (!"ACTIVE".equals(upper) && !"SOON30".equals(upper) && !"PENDING".equals(upper) && !"EXPIRED".equals(upper)) {
+            throw new IllegalArgumentException("지원하지 않는 도메인 상태 필터입니다: " + quick);
+        }
+        return upper;
+    }
+
+    private RecordType parseRecordTypeFilter(String recordType) {
+        String normalized = normalizeAllFilter(recordType);
+        if (normalized == null) {
+            return null;
+        }
+        return RecordType.of(normalized);
+    }
+
+    // 정렬 파라미터 검증 후 2차 키(id) 포함 Sort 생성 (만료일·등록일·도메인명)
+    private Sort parseDomainSort(String sort) {
+        String spec = (sort == null || sort.isBlank()) ? "expiryDate,asc" : sort.trim();
+        String[] parts = spec.split(",");
+        String field = parts[0].trim();
+        String dirStr = parts.length > 1 ? parts[1].trim() : "asc";
+
+        Sort.Direction direction;
+        if ("asc".equalsIgnoreCase(dirStr)) {
+            direction = Sort.Direction.ASC;
+        } else if ("desc".equalsIgnoreCase(dirStr)) {
+            direction = Sort.Direction.DESC;
+        } else {
+            throw new IllegalArgumentException("지원하지 않는 정렬 방향입니다: " + dirStr);
+        }
+
+        return switch (field) {
+            case "expiryDate" -> Sort.by(new Sort.Order(direction, "expiryDate"), Sort.Order.asc("id"));
+            case "createdAt" -> Sort.by(new Sort.Order(direction, "createdAt"), Sort.Order.asc("id"));
+            case "fullDomain", "label" -> Sort.by(
+                    new Sort.Order(direction, "label"),
+                    new Sort.Order(direction, "zone"),
+                    Sort.Order.asc("id")
+            );
+            default -> throw new IllegalArgumentException("지원하지 않는 도메인 정렬 기준입니다: " + field);
+        };
     }
 
     // SQL LIKE 와일드카드 문자(\, %, _)를 리터럴로 검색되도록 이스케이프

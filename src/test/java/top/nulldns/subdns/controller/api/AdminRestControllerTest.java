@@ -35,6 +35,9 @@ class AdminRestControllerTest {
     @Mock
     private AdminService adminService;
 
+    @Mock
+    private top.nulldns.subdns.service.domain.AdminAuditLogService adminAuditLogService;
+
     @InjectMocks
     private AdminRestController adminRestController;
 
@@ -169,5 +172,137 @@ class AdminRestControllerTest {
         mockMvc.perform(delete("/admin/domains/10"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.message").value("해당 LOCK은 이미 작업중 ..."));
+    }
+
+    @Test
+    @DisplayName("GET /admin/stats/overview & /admin/audit-logs: 기간별 통계 및 감사 로그 반환 검증")
+    void getStatsOverviewAndAuditLogs_ReturnsJson() throws Exception {
+        top.nulldns.subdns.dto.AdminStatsOverviewDto overview = new top.nulldns.subdns.dto.AdminStatsOverviewDto(
+                "monthly",
+                "월간 접속자 및 도메인 등록 추이 (최근 6개월)",
+                java.util.List.of(new top.nulldns.subdns.dto.AdminStatsOverviewDto.KpiItem("월간 접속자", "100", "+10%", false)),
+                java.util.List.of(),
+                java.util.List.of(),
+                java.util.List.of()
+        );
+        given(adminService.getStatsOverview("monthly")).willReturn(overview);
+
+        mockMvc.perform(get("/admin/stats/overview").param("period", "monthly"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.period").value("monthly"))
+                .andExpect(jsonPath("$.kpis[0].label").value("월간 접속자"));
+
+        top.nulldns.subdns.dto.AdminAuditLogDto logDto = new top.nulldns.subdns.dto.AdminAuditLogDto(
+                1L, java.time.LocalDateTime.now(), 1L, "githubadmin (ID:1)", "TTL 수정", "domain:10/record:100", "TTL → 300초"
+        );
+        given(adminAuditLogService.getRecentLogs(20)).willReturn(java.util.List.of(logDto));
+
+        mockMvc.perform(get("/admin/audit-logs").param("limit", "20"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].actionType").value("TTL 수정"))
+                .andExpect(jsonPath("$[0].adminUserId").value(1));
+    }
+
+    @Test
+    @DisplayName("GET /admin/users: Page<AdminUserDto> 직렬화 시 isAdmin과 ownedDomainCount 필드가 정상 포함된다")
+    void getUsers_ReturnsPagedAdminUserDtoWithIsAdmin() throws Exception {
+        top.nulldns.subdns.dto.AdminUserDto userDto = new top.nulldns.subdns.dto.AdminUserDto(
+                1L, "github", "admin_01", 50, false,
+                top.nulldns.subdns.config.finalconfig.UserStatus.ACTIVE,
+                true, 4L, java.time.LocalDateTime.now(), java.time.LocalDateTime.now()
+        );
+        org.springframework.data.domain.Page<top.nulldns.subdns.dto.AdminUserDto> page =
+                new org.springframework.data.domain.PageImpl<>(
+                        java.util.List.of(userDto),
+                        org.springframework.data.domain.PageRequest.of(0, 10),
+                        1
+                );
+        given(adminService.searchUsersPaged("adm", "ACTIVE", "github", "ADMIN", 0, 10, "domainCount,desc"))
+                .willReturn(page);
+
+        mockMvc.perform(get("/admin/users")
+                        .param("query", "adm")
+                        .param("status", "ACTIVE")
+                        .param("provider", "github")
+                        .param("role", "ADMIN")
+                        .param("page", "0")
+                        .param("size", "10")
+                        .param("sort", "domainCount,desc"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].id").value(1))
+                .andExpect(jsonPath("$.content[0].isAdmin").value(true))
+                .andExpect(jsonPath("$.content[0].ownedDomainCount").value(4));
+    }
+
+    @Test
+    @DisplayName("GET /admin/domains & /admin/domains/counts: 필터·정렬·카운트 API 계약 검증")
+    void getDomainsAndCounts_ReturnsExpectedJson() throws Exception {
+        top.nulldns.subdns.dto.AdminDomainDto.AdminRecordItemDto recItem =
+                new top.nulldns.subdns.dto.AdminDomainDto.AdminRecordItemDto(
+                        101L, "A", "203.0.113.10", 300, top.nulldns.subdns.config.finalconfig.Status.ACTIVE
+                );
+        top.nulldns.subdns.dto.AdminDomainDto domainDto = new top.nulldns.subdns.dto.AdminDomainDto(
+                10L, 1L, "github", "dev_01",
+                top.nulldns.subdns.config.finalconfig.UserStatus.ACTIVE,
+                2L, "app.nulldns.top", "nulldns.top", "A", "203.0.113.10",
+                java.time.LocalDate.of(2027, 1, 10), java.time.LocalDateTime.now(),
+                top.nulldns.subdns.config.finalconfig.Status.ACTIVE,
+                java.util.List.of(recItem)
+        );
+        given(adminService.searchDomainsPaged("app", "SOON30", "nulldns.top", "A", 1L, 0, 8, "expiryDate,desc"))
+                .willReturn(new org.springframework.data.domain.PageImpl<>(
+                        java.util.List.of(domainDto),
+                        org.springframework.data.domain.PageRequest.of(0, 8),
+                        1
+                ));
+        given(adminService.getDomainCounts(1L)).willReturn(java.util.Map.of(
+                "all", 5L, "active", 3L, "soon30", 1L, "pending", 1L, "expired", 1L
+        ));
+
+        mockMvc.perform(get("/admin/domains")
+                        .param("query", "app")
+                        .param("quick", "SOON30")
+                        .param("zone", "nulldns.top")
+                        .param("recordType", "A")
+                        .param("ownerId", "1")
+                        .param("page", "0")
+                        .param("size", "8")
+                        .param("sort", "expiryDate,desc"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].fullDomain").value("app.nulldns.top"))
+                .andExpect(jsonPath("$.content[0].provider").value("github"))
+                .andExpect(jsonPath("$.content[0].ownerDomainCount").value(2))
+                .andExpect(jsonPath("$.content[0].records[0].ttl").value(300));
+
+        mockMvc.perform(get("/admin/domains/counts").param("ownerId", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.all").value(5))
+                .andExpect(jsonPath("$.soon30").value(1));
+    }
+
+    @Test
+    @DisplayName("POST /admin/domains/{domainId}/records/{recordId}/ttl: 성공 시 200 및 세션 기반 감사 로그 기록, 실패 시 400 반환")
+    void updateRecordTtl_RecordsAuditLogAndHandlesValidation() throws Exception {
+        mockMvc.perform(post("/admin/domains/10/records/101/ttl")
+                        .param("ttl", "300")
+                        .sessionAttr("userId", 7L)
+                        .sessionAttr("id", "githubadmin"))
+                .andExpect(status().isOk());
+
+        verify(adminService).updateRecordTtl(10L, 101L, 300);
+        verify(adminAuditLogService).record(
+                org.mockito.ArgumentMatchers.eq(7L),
+                org.mockito.ArgumentMatchers.eq("githubadmin (ID:7)"),
+                org.mockito.ArgumentMatchers.eq("TTL 수정"),
+                org.mockito.ArgumentMatchers.contains("101"),
+                org.mockito.ArgumentMatchers.contains("300")
+        );
+
+        willThrow(new IllegalArgumentException("TTL은 60초 이상 86400초 이하로 입력해야 합니다."))
+                .given(adminService).updateRecordTtl(10L, 101L, 30);
+
+        mockMvc.perform(post("/admin/domains/10/records/101/ttl").param("ttl", "30"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("TTL은 60초 이상 86400초 이하로 입력해야 합니다."));
     }
 }

@@ -553,4 +553,55 @@ class UserDomainServiceTest {
         domain.renewDate(currentExpiry.minusDays(5));
         assertThat(domain.getExpiryDate()).isEqualTo(currentExpiry);
     }
+
+    @Test
+    @DisplayName("searchDomainsAdmin: expiryDate/createdAt/fullDomain 정렬 매핑 및 필터 검증")
+    void searchDomainsAdmin_MapsSortAndValidatesFilters() {
+        given(userDomainRepository.searchDomainsAdmin(
+                any(), any(), any(), any(), any(), any(), any(), any(Pageable.class)))
+                .willReturn(Page.empty());
+
+        userDomainService.searchDomainsAdmin(" test ", "SOON30", "nulldns.top", "A", 1L, 0, 8, "expiryDate,desc");
+
+        ArgumentCaptor<Pageable> pageableCaptor = ArgumentCaptor.forClass(Pageable.class);
+        verify(userDomainRepository).searchDomainsAdmin(
+                org.mockito.ArgumentMatchers.eq("test"),
+                org.mockito.ArgumentMatchers.eq("SOON30"),
+                org.mockito.ArgumentMatchers.eq("nulldns.top"),
+                org.mockito.ArgumentMatchers.eq(top.nulldns.subdns.common.vo.RecordType.A),
+                org.mockito.ArgumentMatchers.eq(1L),
+                any(LocalDate.class),
+                any(LocalDate.class),
+                pageableCaptor.capture()
+        );
+        Pageable captured = pageableCaptor.getValue();
+        assertThat(captured.getPageNumber()).isEqualTo(0);
+        assertThat(captured.getPageSize()).isEqualTo(8);
+        assertThat(captured.getSort().getOrderFor("expiryDate").getDirection())
+                .isEqualTo(org.springframework.data.domain.Sort.Direction.DESC);
+        assertThat(captured.getSort().getOrderFor("id").getDirection())
+                .isEqualTo(org.springframework.data.domain.Sort.Direction.ASC);
+
+        assertThatThrownBy(() -> userDomainService.searchDomainsAdmin(null, "BAD_QUICK", "ALL", "ALL", null, 0, 8, "expiryDate,asc"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> userDomainService.searchDomainsAdmin(null, "ALL", "ALL", "MX", null, 0, 8, "expiryDate,asc"))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    @DisplayName("getDomainQuickCounts: 집계 배열을 all/active/soon30/pending/expired 맵으로 변환한다")
+    void getDomainQuickCounts_MapsRowToMap() {
+        Object[] row = new Object[]{10L, 6L, 2L, 1L, 3L};
+        given(userDomainRepository.countDomainsByQuickStatus(
+                org.mockito.ArgumentMatchers.eq(1L), any(LocalDate.class), any(LocalDate.class)))
+                .willReturn(List.<Object[]>of(row));
+
+        java.util.Map<String, Long> counts = userDomainService.getDomainQuickCounts(1L);
+
+        assertThat(counts).containsEntry("all", 10L)
+                .containsEntry("active", 6L)
+                .containsEntry("soon30", 2L)
+                .containsEntry("pending", 1L)
+                .containsEntry("expired", 3L);
+    }
 }

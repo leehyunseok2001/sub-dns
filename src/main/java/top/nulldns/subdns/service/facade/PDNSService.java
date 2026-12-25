@@ -24,6 +24,7 @@ import top.nulldns.subdns.entity.DomainRecord;
 import top.nulldns.subdns.entity.User;
 import top.nulldns.subdns.entity.UserDomain;
 import top.nulldns.subdns.service.domain.CheckAdminService;
+import top.nulldns.subdns.service.domain.DailyMetricService;
 import top.nulldns.subdns.service.domain.DomainRecordService;
 import top.nulldns.subdns.service.domain.UserDomainService;
 import top.nulldns.subdns.service.domain.UserService;
@@ -51,6 +52,7 @@ public class PDNSService {
 
     private final StringRedisTemplate stringRedisTemplate;
     private final InstanceIdProvider instanceIdProvider;
+    private final DailyMetricService dailyMetricService;
 
     private static final String LOCK_KEY_PREFIX = "pdns:";
     private static final Duration HTTP_CONNECT_TIMEOUT = Duration.ofSeconds(5);
@@ -372,6 +374,13 @@ public class PDNSService {
                 if (userDomain.getStatus() != Status.ACTIVE) {
                     userDomainService.setStatusActive(userDomain);
                 }
+
+                // 일일 운영 지표 누적 (신규 도메인 등록 / 레코드 변경)
+                LocalDate today = LocalDate.now();
+                if (isNewDomain) {
+                    dailyMetricService.incrementNewDomain(today);
+                }
+                dailyMetricService.incrementRecordChange(today);
             } finally {
                 lockService.unlock(domainLockKey, domainLockValue);
             }
@@ -511,6 +520,10 @@ public class PDNSService {
 
         if (!fullyDeletedDomains.isEmpty()) {
             userDomainService.deleteUserDomains(fullyDeletedDomains);
+            LocalDate today = LocalDate.now();
+            for (int i = 0; i < fullyDeletedDomains.size(); i++) {
+                dailyMetricService.incrementDeletedOrExpired(today);
+            }
         }
 
         return fullyDeletedDomains;
@@ -563,6 +576,15 @@ public class PDNSService {
     // 관리자 정합성 동기화용: DB 레코드를 PowerDNS에 REPLACE 재등록
     public List<DomainRecord> replaceDomainRecordsInPDNS(List<DomainRecord> domainRecords) {
         return this.actionSubRecordsInPDNS(domainRecords, Action.REPLACE);
+    }
+
+    // 관리자 TTL 수정용: 단건 레코드의 변경된 TTL을 PowerDNS RRSet에 즉시 동기화
+    public void syncRecordTtlInPDNS(DomainRecord record) {
+        List<DomainRecord> applied = this.actionSubRecordsInPDNS(List.of(record), Action.REPLACE);
+        if (applied.isEmpty()) {
+            throw new IllegalStateException("PowerDNS 레코드 TTL 동기화에 실패했습니다.");
+        }
+        dailyMetricService.incrementRecordChange(LocalDate.now());
     }
 
     // 관리자 정합성 동기화용: DB에 없는 PowerDNS 전용 레코드를 PowerDNS에서 직접 삭제

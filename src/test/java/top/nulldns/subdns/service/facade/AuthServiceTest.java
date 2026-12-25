@@ -68,4 +68,16 @@ class AuthServiceTest {
         verify(checkAdminService).refreshAdmins(true);
         verify(lockService).unlock("pdns:user:20", "lock-token");
     }
+
+    @Test
+    @DisplayName("signup: 신규 가입을 UserService.signup으로 위임해 사용자 생성 및 지표 누적을 수행한다")
+    void signup_DelegatesToUserService() {
+        User created = User.builder().id(30L).provider("github").providerId("newuser").build();
+        given(userService.signup("github", "newuser")).willReturn(created);
+
+        User result = authService.signup("github", "newuser");
+
+        org.assertj.core.api.Assertions.assertThat(result).isSameAs(created);
+        verify(userService).signup("github", "newuser");
+    }
 }

@@ -49,6 +49,17 @@ public class DomainRecordService {
         domainRecordRepository.save(record);
     }
 
+    // 레코드 ID 단건 조회 (관리자 TTL 수정용)
+    public Optional<DomainRecord> getRecordById(Long recordId) {
+        return domainRecordRepository.findById(recordId);
+    }
+
+    // 레코드 TTL 변경 후 DB 저장
+    public void updateTtl(DomainRecord record, int ttl) {
+        record.updateTtl(ttl);
+        domainRecordRepository.save(record);
+    }
+
     public void setStatusActive(List<DomainRecord> records) {
         for (DomainRecord record : records) {
             record.changeStatus(Status.ACTIVE);

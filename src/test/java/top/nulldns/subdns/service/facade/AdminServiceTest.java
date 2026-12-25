@@ -63,6 +63,8 @@ class AdminServiceTest {
     private DomainRecordRepository domainRecordRepository;
     @Mock
     private LockService lockService;
+    @Mock
+    private top.nulldns.subdns.service.domain.DailyMetricService dailyMetricService;
 
     @InjectMocks
     private AdminService adminService;
@@ -433,11 +435,14 @@ class AdminServiceTest {
     }
 
     @Test
-    @DisplayName("getStatistics: cachedZones 크기를 통계 zones 항목에 반영한다")
+    @DisplayName("getStatistics: 대시보드 v2 통계 7종 및 zones/recordTypeStats를 반환한다")
     void getStatistics_IncludesCachedZonesCount() {
         when(userService.getTotalCount()).thenReturn(10L);
         when(userService.getBannedCount()).thenReturn(1L);
+        when(userService.getDeletePendingCount()).thenReturn(2L);
+        when(userService.getTodayNewUserCount()).thenReturn(3L);
         when(userDomainService.getTotalDomainCount()).thenReturn(20L);
+        when(userDomainService.getExpiringSoonDomainCount()).thenReturn(4L);
         when(pdnsService.getCachedZones()).thenReturn(Set.of(
                 DomainZone.of("nulldns.top"),
                 DomainZone.of("example.top")
@@ -446,10 +451,29 @@ class AdminServiceTest {
 
         Map<String, Object> stats = adminService.getStatistics();
 
-        assertThat(stats.get("zones")).isEqualTo(2);
         assertThat(stats.get("totalUsers")).isEqualTo(10L);
+        assertThat(stats.get("bannedUsers")).isEqualTo(1L);
+        assertThat(stats.get("deletePendingUsers")).isEqualTo(2L);
+        assertThat(stats.get("todayNewUsers")).isEqualTo(3L);
         assertThat(stats.get("totalDomains")).isEqualTo(20L);
+        assertThat(stats.get("expiringSoonDomains")).isEqualTo(4L);
+        assertThat(stats.get("totalZones")).isEqualTo(2);
+        assertThat(stats.get("zones")).isEqualTo(2);
         assertThat(stats.get("recordTypeStats")).isEqualTo(Map.of("A", 15L));
+    }
+
+    @Test
+    @DisplayName("getStatsOverview: DailyMetricService.buildOverview로 기간별 통계를 위임한다")
+    void getStatsOverview_DelegatesToDailyMetricService() {
+        top.nulldns.subdns.dto.AdminStatsOverviewDto overview = new top.nulldns.subdns.dto.AdminStatsOverviewDto(
+                "weekly", "주간 추이", List.of(), List.of(), List.of(), List.of()
+        );
+        when(dailyMetricService.buildOverview("weekly")).thenReturn(overview);
+
+        top.nulldns.subdns.dto.AdminStatsOverviewDto result = adminService.getStatsOverview("weekly");
+
+        assertThat(result).isSameAs(overview);
+        verify(dailyMetricService).buildOverview("weekly");
     }
 
     @Test
@@ -583,5 +607,149 @@ class AdminServiceTest {
         verify(domainRecordService).deleteRecords(List.of(record));
         verify(userDomainService).deleteUserDomain(domain);
         verify(lockService).unlock("pdns:stale.nulldns.top", "tok");
+    }
+
+    @Test
+    @DisplayName("updateRecordTtl: TTL 범위(60~86400) 벗어나면 락 획득 없이 IllegalArgumentException 발생")
+    void updateRecordTtl_OutOfRange_ThrowsIllegalArgumentWithoutLock() {
+        assertThatThrownBy(() -> adminService.updateRecordTtl(10L, 100L, 59))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("60");
+        assertThatThrownBy(() -> adminService.updateRecordTtl(10L, 100L, 86401))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("86400");
+
+        verify(lockService, never()).lock(anyString());
+        verify(domainRecordService, never()).updateTtl(any(), any(Integer.class));
+    }
+
+    @Test
+    @DisplayName("updateRecordTtl: 도메인 락 안에서 소유 레코드 검증 후 DB TTL 변경 및 PowerDNS 동기화를 수행한다")
+    void updateRecordTtl_Valid_UpdatesDbAndSyncsPdnsUnderDomainLock() {
+        User owner = createUser(1L, "gh-100");
+        UserDomain domain = createDomain(10L, owner, "Api", "NullDNS.Top", Status.ACTIVE);
+        DomainRecord record = createRecord(100L, domain, RecordType.A, "1.2.3.4", Status.ACTIVE);
+
+        when(userDomainService.getUserDomainById(10L)).thenReturn(domain);
+        when(lockService.lock("pdns:api.nulldns.top")).thenReturn("ttl-lock");
+        when(domainRecordService.getRecordById(100L)).thenReturn(Optional.of(record));
+
+        adminService.updateRecordTtl(10L, 100L, 300);
+
+        InOrder order = inOrder(lockService, domainRecordService, pdnsService);
+        order.verify(lockService).lock("pdns:api.nulldns.top");
+        order.verify(domainRecordService).updateTtl(record, 300);
+        order.verify(pdnsService).syncRecordTtlInPDNS(record);
+        order.verify(lockService).unlock("pdns:api.nulldns.top", "ttl-lock");
+    }
+
+    @Test
+    @DisplayName("updateRecordTtl: record가 요청한 domainId 소속이 아니면 IllegalArgumentException 발생 및 락 해제")
+    void updateRecordTtl_RecordNotBelongingToDomain_ThrowsAndUnlocks() {
+        User owner = createUser(1L, "gh-100");
+        UserDomain domain10 = createDomain(10L, owner, "api", "nulldns.top", Status.ACTIVE);
+        UserDomain domain20 = createDomain(20L, owner, "other", "nulldns.top", Status.ACTIVE);
+        DomainRecord recordOfOther = createRecord(200L, domain20, RecordType.A, "1.2.3.4", Status.ACTIVE);
+
+        when(userDomainService.getUserDomainById(10L)).thenReturn(domain10);
+        when(lockService.lock("pdns:api.nulldns.top")).thenReturn("ttl-lock");
+        when(domainRecordService.getRecordById(200L)).thenReturn(Optional.of(recordOfOther));
+
+        assertThatThrownBy(() -> adminService.updateRecordTtl(10L, 200L, 300))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("도메인에 속하지 않는");
+
+        verify(domainRecordService, never()).updateTtl(any(), any(Integer.class));
+        verify(pdnsService, never()).syncRecordTtlInPDNS(any());
+        verify(lockService).unlock("pdns:api.nulldns.top", "ttl-lock");
+    }
+
+    @Test
+    @DisplayName("updateRecordTtl: PowerDNS 동기화 실패 시 DB TTL을 이전 값으로 원복하고 예외를 전파한다")
+    void updateRecordTtl_PdnsSyncFailure_RollsBackDbTtlAndRethrows() {
+        User owner = createUser(1L, "gh-100");
+        UserDomain domain = createDomain(10L, owner, "api", "nulldns.top", Status.ACTIVE);
+        DomainRecord record = createRecord(100L, domain, RecordType.A, "1.2.3.4", Status.ACTIVE);
+
+        when(userDomainService.getUserDomainById(10L)).thenReturn(domain);
+        when(lockService.lock("pdns:api.nulldns.top")).thenReturn("ttl-lock");
+        when(domainRecordService.getRecordById(100L)).thenReturn(Optional.of(record));
+        org.mockito.Mockito.doThrow(new IllegalStateException("PowerDNS 레코드 TTL 동기화에 실패했습니다."))
+                .when(pdnsService).syncRecordTtlInPDNS(record);
+
+        assertThatThrownBy(() -> adminService.updateRecordTtl(10L, 100L, 300))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("TTL 동기화");
+
+        InOrder order = inOrder(domainRecordService, pdnsService, lockService);
+        order.verify(domainRecordService).updateTtl(record, 300);
+        order.verify(pdnsService).syncRecordTtlInPDNS(record);
+        order.verify(domainRecordService).updateTtl(record, 3600);
+        order.verify(lockService).unlock("pdns:api.nulldns.top", "ttl-lock");
+    }
+
+    @Test
+    @DisplayName("searchUsersPaged: Page<User>를 isAdmin과 배치 조회된 ownedDomainCount 포함 Page<AdminUserDto>로 변환한다")
+    void searchUsersPaged_MapsAdminFlagAndBatchDomainCounts() {
+        User u1 = createUser(1L, "admin-gh");
+        User u2 = createUser(2L, "normal-gh");
+        Pageable pageable = PageRequest.of(0, 10);
+        when(userService.searchUsersPaged("gh", "ALL", "ALL", "ALL", 0, 10, "createdAt,desc"))
+                .thenReturn(new PageImpl<>(List.of(u1, u2), pageable, 2));
+        when(userDomainService.getOwnedDomainCountsByUserIds(List.of(1L, 2L)))
+                .thenReturn(Map.of(1L, 5L));
+        when(userService.isAdmin(1L)).thenReturn(true);
+        when(userService.isAdmin(2L)).thenReturn(false);
+
+        Page<top.nulldns.subdns.dto.AdminUserDto> result = adminService.searchUsersPaged(
+                "gh", "ALL", "ALL", "ALL", 0, 10, "createdAt,desc");
+
+        assertThat(result.getContent()).hasSize(2);
+        assertThat(result.getContent().get(0).isAdmin()).isTrue();
+        assertThat(result.getContent().get(0).ownedDomainCount()).isEqualTo(5L);
+        assertThat(result.getContent().get(1).isAdmin()).isFalse();
+        assertThat(result.getContent().get(1).ownedDomainCount()).isEqualTo(0L);
+    }
+
+    @Test
+    @DisplayName("searchDomainsPaged(v2): 레코드 목록(records), 소유자 정보(provider/ownerStatus/ownerDomainCount), zone/createdAt 매핑 검증")
+    void searchDomainsPaged_V2_PopulatesOwnerInfoAndRecordItems() {
+        User owner = createUser(1L, "gh-100");
+        UserDomain d1 = createDomain(10L, owner, "homelab", "nulldns.top", Status.ACTIVE);
+        DomainRecord r1 = DomainRecord.builder()
+                .id(101L).userDomain(d1).recordType(RecordType.A).content("203.0.113.11").ttl(300).status(Status.ACTIVE).build();
+        DomainRecord r2 = DomainRecord.builder()
+                .id(102L).userDomain(d1).recordType(RecordType.AAAA).content("2001:db8::11").ttl(600).status(Status.ACTIVE).build();
+
+        Pageable pageable = PageRequest.of(0, 8);
+        when(userDomainService.searchDomainsAdmin("home", "ALL", "ALL", "ALL", null, 0, 8, "expiryDate,asc"))
+                .thenReturn(new PageImpl<>(List.of(d1), pageable, 1));
+        when(domainRecordRepository.findByUserDomainIdIn(List.of(10L))).thenReturn(List.of(r1, r2));
+        when(userDomainService.getOwnedDomainCountsByUserIds(List.of(1L))).thenReturn(Map.of(1L, 3L));
+
+        Page<AdminDomainDto> result = adminService.searchDomainsPaged("home", "ALL", "ALL", "ALL", null, 0, 8, "expiryDate,asc");
+
+        assertThat(result.getContent()).hasSize(1);
+        AdminDomainDto dto = result.getContent().get(0);
+        assertThat(dto.provider()).isEqualTo("GITHUB");
+        assertThat(dto.ownerStatus()).isEqualTo(UserStatus.ACTIVE);
+        assertThat(dto.ownerDomainCount()).isEqualTo(3L);
+        assertThat(dto.zone()).isEqualTo("nulldns.top");
+        assertThat(dto.records()).hasSize(2);
+        assertThat(dto.records().get(0).id()).isEqualTo(101L);
+        assertThat(dto.records().get(0).recordType()).isEqualTo("A");
+        assertThat(dto.records().get(0).ttl()).isEqualTo(300);
+        assertThat(dto.recordType()).isEqualTo("A, AAAA");
+    }
+
+    @Test
+    @DisplayName("getDomainCounts: ownerId 기준 빠른 상태별 도메인 건수를 위임 반환한다")
+    void getDomainCounts_DelegatesToUserDomainService() {
+        Map<String, Long> expected = Map.of("all", 5L, "active", 3L, "soon30", 1L, "pending", 1L, "expired", 1L);
+        when(userDomainService.getDomainQuickCounts(1L)).thenReturn(expected);
+
+        Map<String, Long> actual = adminService.getDomainCounts(1L);
+
+        assertThat(actual).isEqualTo(expected);
     }
 }

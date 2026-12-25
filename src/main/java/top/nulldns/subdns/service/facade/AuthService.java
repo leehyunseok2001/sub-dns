@@ -19,6 +19,11 @@ public class AuthService {
     private final CheckAdminService checkAdminService;
     private final LockService lockService;
 
+    // 신규 회원 가입 처리 위임
+    public User signup(String provider, String providerId) {
+        return userService.signup(provider, providerId);
+    }
+
     public void deleteUserAndData(Long userId) {
         String userLockKey = USER_LOCK_KEY_PREFIX + userId;
         String userLockValue = lockService.lock(userLockKey);
