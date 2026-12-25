@@ -12,99 +12,263 @@
 
     <main id="content" class="admin-content">
         <h2>관리자 대시보드</h2>
-        
-        <!-- Stats Section -->
+
+        <!-- 상단 요약 지표 -->
         <div class="admin-section stats-grid" id="statsArea">
             <div class="stat-card">
                 <span class="stat-label">총 사용자</span>
                 <span class="stat-value" id="totalUsers">-</span>
+                <span class="admin-stat-sub" id="todayNewUsers">오늘 신규 -</span>
             </div>
             <div class="stat-card">
                 <span class="stat-label">정지 사용자</span>
                 <span class="stat-value" id="bannedUsers">-</span>
+                <span class="admin-stat-sub" id="deletePendingUsers">탈퇴대기 -</span>
             </div>
             <div class="stat-card">
                 <span class="stat-label">총 도메인</span>
                 <span class="stat-value" id="totalDomains">-</span>
+                <span class="admin-stat-sub" id="expiringSoonDomains">30일 내 만료 임박 -</span>
             </div>
             <div class="stat-card">
                 <span class="stat-label">관리 존(Zone)</span>
                 <span class="stat-value" id="totalZones">-</span>
+                <span class="admin-stat-sub" id="totalZonesSub">PowerDNS 연동 존</span>
             </div>
         </div>
 
-        <!-- Navigation Tabs -->
-        <div class="admin-tabs">
-            <button type="button" class="tab-btn active" data-tab="users">사용자 관리</button>
+        <!-- 네비게이션 탭 -->
+        <div class="admin-tabs" id="adminTabs">
+            <button type="button" class="tab-btn active" data-tab="stats">통계 · 현황</button>
+            <button type="button" class="tab-btn" data-tab="users">사용자 관리</button>
             <button type="button" class="tab-btn" data-tab="domains">도메인 관리</button>
             <button type="button" class="tab-btn" data-tab="zones">존 관리</button>
             <button type="button" class="tab-btn" data-tab="sync">정합성 점검</button>
         </div>
 
-        <!-- User Management -->
-        <div id="usersTab" class="tab-content">
-            <div class="search-box">
-                <input type="text" id="userSearchInput" placeholder="사용자 ID 검색...">
-                <button type="button" id="userSearchBtn">검색</button>
+        <!-- 탭 1: 통계 · 현황 -->
+        <div id="statsTab" class="tab-content">
+            <div class="admin-period-bar">
+                <strong class="admin-section-heading">서비스 지표 추이</strong>
+                <div class="admin-period-btns" id="statsPeriodBtns">
+                    <button type="button" class="active" data-period="daily">일일</button>
+                    <button type="button" data-period="weekly">주간</button>
+                    <button type="button" data-period="monthly">월간</button>
+                    <button type="button" data-period="yearly">연간</button>
+                </div>
             </div>
-            <div id="userList" class="list"></div>
+
+            <div class="admin-kpi-grid" id="statsKpiGrid"></div>
+
+            <div class="admin-chart-box">
+                <div class="admin-chart-header">
+                    <span class="admin-chart-title" id="statsChartTitle">서비스 추이</span>
+                    <div class="admin-chart-legend">
+                        <span><i class="admin-legend-dot admin-legend-dot-visits"></i>접속자 수</span>
+                        <span><i class="admin-legend-dot admin-legend-dot-domains"></i>신규 도메인 등록</span>
+                    </div>
+                </div>
+                <div class="admin-bars-wrap" id="statsBars"></div>
+            </div>
+
+            <div class="admin-two-col">
+                <div class="admin-chart-box">
+                    <div class="admin-chart-header">
+                        <span class="admin-chart-title">존(Zone)별 등록 분포</span>
+                    </div>
+                    <div id="statsZoneDist"></div>
+                </div>
+
+                <div class="admin-chart-box">
+                    <div class="admin-chart-header">
+                        <span class="admin-chart-title">레코드 타입별 분포</span>
+                    </div>
+                    <div id="statsRecordTypeDist"></div>
+                </div>
+            </div>
+
+            <div class="admin-chart-box">
+                <div class="admin-chart-header">
+                    <span class="admin-chart-title">최근 관리자 작업 이력</span>
+                </div>
+                <div class="admin-table-scroll">
+                    <table class="admin-audit-table">
+                        <thead>
+                            <tr>
+                                <th>시각</th>
+                                <th>관리자</th>
+                                <th>작업 유형</th>
+                                <th>대상</th>
+                                <th>변경 내용</th>
+                            </tr>
+                        </thead>
+                        <tbody id="auditLogBody"></tbody>
+                    </table>
+                </div>
+            </div>
         </div>
 
-        <!-- Domain Management -->
+        <!-- 탭 2: 사용자 관리 -->
+        <div id="usersTab" class="tab-content hidden">
+            <div class="admin-filter-panel">
+                <div class="admin-filter-row">
+                    <input type="text" id="userQuery" placeholder="사용자 ID 또는 소셜 식별자 검색...">
+                    <select id="userStatusFilter">
+                        <option value="ALL">상태: 전체</option>
+                        <option value="ACTIVE">정상 (ACTIVE)</option>
+                        <option value="BANNED">정지 (BANNED)</option>
+                        <option value="DELETE_PENDING">탈퇴대기 (DELETE_PENDING)</option>
+                    </select>
+                    <select id="userProviderFilter">
+                        <option value="ALL">소셜: 전체</option>
+                        <option value="github">GitHub</option>
+                        <option value="google">Google</option>
+                    </select>
+                    <select id="userRoleFilter">
+                        <option value="ALL">권한: 전체</option>
+                        <option value="ADMIN">관리자</option>
+                        <option value="USER">일반 유저</option>
+                    </select>
+                </div>
+                <div class="admin-filter-row">
+                    <select id="userSort">
+                        <option value="createdAt,desc">정렬: 가입일 최신순</option>
+                        <option value="createdAt,asc">정렬: 가입일 오래된순</option>
+                        <option value="domainCount,desc">정렬: 보유 도메인 많은순</option>
+                        <option value="domainCount,asc">정렬: 보유 도메인 적은순</option>
+                        <option value="maxDomains,desc">정렬: 도메인 한도 높은순</option>
+                        <option value="id,asc">정렬: 내부 ID 오름차순</option>
+                    </select>
+                    <select id="userPageSize">
+                        <option value="5">5명씩 보기</option>
+                        <option value="10" selected>10명씩 보기</option>
+                        <option value="20">20명씩 보기</option>
+                        <option value="50">50명씩 보기</option>
+                    </select>
+                    <button type="button" class="admin-btn admin-btn-primary" id="userSearchBtn">검색</button>
+                    <button type="button" class="admin-btn" id="userResetBtn">필터 초기화</button>
+                </div>
+            </div>
+
+            <div class="admin-list-meta">
+                <span id="userResultSummary">검색 결과: -</span>
+            </div>
+
+            <div id="userList"></div>
+            <div class="admin-pagination" id="userPagination"></div>
+        </div>
+
+        <!-- 탭 3: 도메인 관리 -->
         <div id="domainsTab" class="tab-content hidden">
-            <div class="search-box admin-search-box">
-                <input type="text" id="domainSearchInput" class="admin-search-input" placeholder="도메인 검색...">
-                <select id="domainSortSelect">
-                    <option value="expiryDate,asc">만료일 오름차순</option>
-                    <option value="expiryDate,desc">만료일 내림차순</option>
-                    <option value="label,asc">도메인 오름차순</option>
+            <!-- 소유자 필터 컨텍스트 바 -->
+            <div id="domainOwnerChip" class="admin-active-chip-bar hidden">
+                <div id="domainOwnerChipText" class="admin-chip-text"></div>
+                <div class="admin-actions" id="domainOwnerChipActions"></div>
+            </div>
+
+            <!-- 빠른 상태 탭 -->
+            <div class="admin-quick-tabs" id="domainQuickTabs">
+                <button type="button" class="admin-quick-tab active" data-quick="ALL">전체<span class="admin-cnt" id="cntAll">0</span></button>
+                <button type="button" class="admin-quick-tab" data-quick="ACTIVE">정상<span class="admin-cnt" id="cntActive">0</span></button>
+                <button type="button" class="admin-quick-tab" data-quick="SOON30">만료 임박 (30일)<span class="admin-cnt" id="cntSoon">0</span></button>
+                <button type="button" class="admin-quick-tab" data-quick="PENDING">동기화 대기<span class="admin-cnt" id="cntPending">0</span></button>
+                <button type="button" class="admin-quick-tab" data-quick="EXPIRED">만료됨<span class="admin-cnt" id="cntExpired">0</span></button>
+            </div>
+
+            <!-- 한 줄 슬림 툴바 -->
+            <div class="admin-toolbar">
+                <input type="text" id="domainQuery" placeholder="도메인명, 레코드 값, 소유자 검색...">
+                <select id="domainZoneFilter">
+                    <option value="ALL">모든 존</option>
                 </select>
-                <button type="button" id="domainSearchBtn">검색</button>
+                <select id="domainTypeFilter">
+                    <option value="ALL">모든 타입</option>
+                    <option value="A">A</option>
+                    <option value="AAAA">AAAA</option>
+                    <option value="CNAME">CNAME</option>
+                    <option value="TXT">TXT</option>
+                </select>
+                <select id="domainSort">
+                    <option value="expiryDate,asc">만료일 임박순</option>
+                    <option value="expiryDate,desc">만료일 여유순</option>
+                    <option value="createdAt,desc">등록일 최신순</option>
+                    <option value="createdAt,asc">등록일 오래된순</option>
+                    <option value="fullDomain,asc">도메인명 A→Z</option>
+                    <option value="fullDomain,desc">도메인명 Z→A</option>
+                </select>
+                <select id="domainPageSize">
+                    <option value="8" selected>8건</option>
+                    <option value="15">15건</option>
+                    <option value="30">30건</option>
+                    <option value="50">50건</option>
+                </select>
+                <button type="button" class="admin-btn" id="domainResetBtn">초기화</button>
             </div>
-            <div id="domainList" class="list"></div>
-            <div id="domainPagination" class="pagination"></div>
+
+            <!-- 가독성 테이블 + 아코디언 상세 -->
+            <div class="admin-table-card">
+                <table class="admin-dom-table">
+                    <thead>
+                        <tr>
+                            <th class="admin-sortable" data-sort-col="fullDomain">도메인 <span id="sortIndDomain"></span></th>
+                            <th>상태</th>
+                            <th>레코드 · TTL</th>
+                            <th class="admin-sortable" data-sort-col="expiryDate">만료일 <span id="sortIndExpiry">▲</span></th>
+                            <th id="ownerColHead">소유자</th>
+                            <th class="admin-col-manage">관리</th>
+                        </tr>
+                    </thead>
+                    <tbody id="domainTableBody"></tbody>
+                </table>
+            </div>
+
+            <div class="admin-table-footer">
+                <span id="domainResultSummary">총 0건</span>
+                <div class="admin-pagination admin-pagination-inline" id="domainPagination"></div>
+            </div>
         </div>
 
-        <!-- Zone Management -->
+        <!-- 탭 4: 존 관리 -->
         <div id="zonesTab" class="tab-content hidden">
-            <div class="search-box">
-                <input type="text" id="zoneAddInput" placeholder="새 존 이름 (예: example.com)">
-                <button type="button" id="zoneAddBtn">존 추가</button>
+            <div class="admin-filter-panel">
+                <div class="admin-filter-row">
+                    <input type="text" id="zoneAddInput" placeholder="새 존 이름 (예: example.com)">
+                    <button type="button" class="admin-btn admin-btn-primary" id="zoneAddBtn">존 추가</button>
+                </div>
             </div>
-            <div id="zoneList" class="list"></div>
+            <div id="zoneList"></div>
         </div>
 
-        <!-- PowerDNS <-> DB Sync Consistency -->
+        <!-- 탭 5: PowerDNS <-> DB 정합성 점검 -->
         <div id="syncTab" class="tab-content hidden">
             <div class="sync-toolbar">
-                <button type="button" id="syncCheckBtn" class="btn-admin">정합성 점검 실행</button>
+                <button type="button" id="syncCheckBtn" class="admin-btn admin-btn-primary">정합성 점검 실행</button>
                 <div class="sync-bulk-actions">
-                    <button type="button" id="syncImportAllBtn" class="btn-admin hidden">PDNS 전용 일괄 DB 귀속</button>
-                    <button type="button" id="syncDeletePdnsAllBtn" class="btn-admin btn-cancel hidden">PDNS 전용 일괄 PDNS 삭제</button>
-                    <button type="button" id="syncRecreateAllBtn" class="btn-admin hidden">DB 전용 일괄 PDNS 재등록</button>
-                    <button type="button" id="syncClaimRecreateAllBtn" class="btn-admin hidden">DB 전용 일괄 관리자 귀속+재등록</button>
-                    <button type="button" id="syncDeleteAllBtn" class="btn-admin btn-cancel hidden">DB 전용 일괄 DB 삭제</button>
+                    <button type="button" id="syncImportAllBtn" class="admin-btn admin-btn-info hidden">PDNS 전용 일괄 DB 귀속</button>
+                    <button type="button" id="syncDeletePdnsAllBtn" class="admin-btn admin-btn-danger hidden">PDNS 전용 일괄 PDNS 삭제</button>
+                    <button type="button" id="syncRecreateAllBtn" class="admin-btn admin-btn-info hidden">DB 전용 일괄 PDNS 재등록</button>
+                    <button type="button" id="syncClaimRecreateAllBtn" class="admin-btn admin-btn-info hidden">DB 전용 일괄 관리자 귀속+재등록</button>
+                    <button type="button" id="syncDeleteAllBtn" class="admin-btn admin-btn-danger hidden">DB 전용 일괄 DB 삭제</button>
                 </div>
             </div>
             <div id="syncSummary" class="sync-summary hidden"></div>
-            <div id="syncList" class="list"></div>
+            <div id="syncList"></div>
         </div>
     </main>
 
-    <!-- Custom Modal -->
-    <div id="customModal" class="modal hidden">
-        <div class="modal-content">
-            <h3 id="modalTitle">확인</h3>
-            <p id="modalMessage"></p>
-            <input type="text" id="modalInput" class="hidden" placeholder="입력하세요...">
-            <div class="modal-actions">
-                <button type="button" id="modalConfirmBtn" class="btn-sm">확인</button>
-                <button type="button" id="modalCancelBtn" class="btn-sm btn-cancel">취소</button>
-            </div>
+    <!-- 공통 입력/쓰기 확인 모달 -->
+    <div id="adminModalOverlay" class="admin-modal-overlay hidden">
+        <div class="admin-modal-box" role="dialog" aria-modal="true" aria-labelledby="adminModalTitle">
+            <h3 id="adminModalTitle">작업 확인</h3>
+            <div id="adminModalBody"></div>
+            <div class="admin-modal-actions" id="adminModalActions"></div>
         </div>
     </div>
 
-    <!-- Loading Spinner Overlay -->
+    <!-- 토스트 알림 -->
+    <div id="adminToast" class="admin-toast hidden" role="status" aria-live="polite"></div>
+
+    <!-- 로딩 스피너 오버레이 -->
     <div id="loadingOverlay" class="overlay hidden">
         <div class="spinner"></div>
     </div>
