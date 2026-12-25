@@ -6,6 +6,7 @@ import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 import top.nulldns.subdns.common.interceptor.AdminInterceptor;
 import top.nulldns.subdns.common.interceptor.BannedInterceptor;
+import top.nulldns.subdns.common.interceptor.VisitTrackingInterceptor;
 
 @Configuration
 @RequiredArgsConstructor
@@ -13,6 +14,7 @@ public class WebConfig implements WebMvcConfigurer {
 
     private final BannedInterceptor bannedInterceptor;
     private final AdminInterceptor adminInterceptor;
+    private final VisitTrackingInterceptor visitTrackingInterceptor;
 
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
@@ -22,5 +24,14 @@ public class WebConfig implements WebMvcConfigurer {
 
         registry.addInterceptor(adminInterceptor)
                 .addPathPatterns("/admin/**", "/test", "/test/**");
+
+        registry.addInterceptor(visitTrackingInterceptor)
+                .addPathPatterns("/**")
+                .excludePathPatterns(
+                        "/admin/**", "/api/**", "/test", "/test/**",
+                        "/css/**", "/js/**", "/assets/**", "/ObS/**",
+                        "/error", "/favicon.ico", "/oauth2/**", "/login/oauth2/**", "/logout",
+                        "/*.txt", "/*.xml", "/*.ico", "/*.css", "/*.js", "/*.png", "/*.svg"
+                );
     }
 }
