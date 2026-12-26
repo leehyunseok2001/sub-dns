@@ -41,7 +41,9 @@ public class VisitTrackingInterceptor implements HandlerInterceptor {
     private final StringRedisTemplate stringRedisTemplate;
     private final DailyMetricService dailyMetricService;
 
-    // 일반 페이지 방문 시 당일 중복 제외한 접속자 수 집계 (Redis 장애 시 스킵)
+    /**
+     * 일반 페이지 방문 시 당일 중복 제외한 접속자 수 집계 (Redis 장애 시 스킵)
+     */
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
         try {

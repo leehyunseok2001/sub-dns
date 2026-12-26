@@ -36,14 +36,14 @@ public record AdminDomainDto(
     ) {
     }
 
-    // 레코드 타입을 안전하게 문자열로 변환 (null 시 "-" 반환)
+    // 레코드 타입 문자열 변환 (null이면 "-")
     private static String formatRecordType(DomainRecord record) {
         return (record != null && record.getRecordType() != null)
                 ? record.getRecordType().value()
                 : "-";
     }
 
-    // 레코드 내용을 null-safe 문자열로 변환
+    // 레코드 내용 문자열 변환 (null이면 빈 문자열)
     private static String formatRecordContent(DomainRecord record) {
         return (record != null && record.getContent() != null)
                 ? record.getContent()

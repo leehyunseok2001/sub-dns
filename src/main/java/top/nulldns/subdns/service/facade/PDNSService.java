@@ -63,9 +63,7 @@ public class PDNSService {
     @Getter
     private volatile Set<DomainZone> cachedZones = Set.of();
 
-    /**
-     * 초기화 메서드
-     */
+    // 초기화 메서드
     @PostConstruct
     private void init() {
         SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
@@ -84,14 +82,16 @@ public class PDNSService {
         }
     }
 
-    /**
-     * 정기 Zone Name 목록 갱신
-     */
+    // 정기 Zone Name 목록 갱신
     @Scheduled(cron = "0 0 0 * * ?")
     private void scheduledRefresh() {
         this.refreshZones(false);
     }
 
+    /**
+     * PowerDNS 존 목록 캐시 갱신 (최대 3회 재시도)
+     * @param isSendEvent true면 다른 서버에도 갱신 이벤트 전파
+     */
     public void refreshZones(boolean isSendEvent) {
         if (isSendEvent) {
             stringRedisTemplate.convertAndSend(PubSubChannel.REFRESH.name(), Event.REFRESH_ZONES.name() + ":" + instanceIdProvider.getInstanceId());
@@ -113,6 +113,9 @@ public class PDNSService {
         }
     }
 
+    /**
+     * 사용자 보유 도메인 단건 삭제 (유저·도메인 분산 락 적용)
+     */
     public void deleteSubRecord(User user, FullDomain fullDomain) {
         String userLockKey = LOCK_KEY_PREFIX + "user:" + user.getId();
         String userLockValue = lockService.lock(userLockKey);
@@ -139,7 +142,10 @@ public class PDNSService {
         }
     }
 
-    // 도메인의 레코드 등록 (존재시 달라진 부분만 골라서 반영)
+    /**
+     * 도메인의 레코드 등록 (존재시 달라진 부분만 골라서 반영)
+     * @param desiredRecords 최종 유지할 타입별 레코드 값 (빠진 기존 타입은 삭제)
+     */
     public void syncRecords(FullDomain fullDomain, Map<RecordType, String> desiredRecords, Long userId) {
         // 요청 기본 조건 확인 (빈 요청 차단, CNAME과 다른 타입 동시 요청 차단)
         if (desiredRecords.isEmpty()) {
@@ -389,6 +395,10 @@ public class PDNSService {
         }
     }
 
+    /**
+     * 보류(PENDING) 상태 레코드 일괄 PowerDNS 반영 및 DB 상태 정리
+     * @param status 처리할 보류 상태 (DELETE_PENDING이면 삭제, 그 외 REPLACE)
+     */
     public void modifyPendingRecords(List<DomainRecord> domainRecords, Status status) {
         Action action = status.equals(Status.DELETE_PENDING) ? Action.DELETE : Action.REPLACE;
         Map<String, String> keyAndValues = new HashMap<>();
@@ -430,6 +440,7 @@ public class PDNSService {
             List<DomainRecord> successRecords = this.actionSubRecordsInPDNS(canProcessRecords, action);
             log.info("{} 레코드 {}개 PDNS 반영 완료", status.name(), successRecords.size());
 
+            // 반영 성공분 DB 상태 확정 (REPLACE면 ACTIVE 전환, DELETE면 레코드·빈 도메인 정리)
             if (action.equals(Action.REPLACE) && !successRecords.isEmpty()) {
                 domainRecordService.setStatusActive(successRecords);
                 Set<UserDomain> activatedDomains = new LinkedHashSet<>();
@@ -459,11 +470,7 @@ public class PDNSService {
         }
     }
 
-    /**
-     * 레코드 삭제 (단위 레코드 목록 기반)
-     * @param domainRecords 삭제 대상 레코드 목록
-     * @return List<DomainRecord> 삭제 성공한 레코드 목록
-     */
+    // 레코드 삭제 (단위 레코드 목록 기반, 삭제 성공한 레코드만 반환)
     private List<DomainRecord> deleteDomainRecords(List<DomainRecord> domainRecords) {
         domainRecordService.setDeletePending(domainRecords);
         List<DomainRecord> deleteSuccess = this.actionSubRecordsInPDNS(domainRecords, Action.DELETE);
@@ -475,10 +482,10 @@ public class PDNSService {
 
     /**
      * 도메인 전체 및 속한 레코드 일괄 삭제
-     * @param userDomains 삭제 대상 도메인 목록
-     * @return List<UserDomain> 삭제 완료된 도메인 목록
+     * @return {@code List<UserDomain>} 삭제 완료된 도메인 목록
      */
     public List<UserDomain> deleteUserDomains(List<UserDomain> userDomains) {
+        // 도메인 삭제 대기 전환 후 하위 레코드 일괄 수집
         userDomainService.setDeletePending(userDomains);
 
         Map<UserDomain, List<DomainRecord>> recordsByDomain = new LinkedHashMap<>();
@@ -489,6 +496,7 @@ public class PDNSService {
             allRecords.addAll(records);
         }
 
+        // 하위 레코드 DELETE_PENDING 전환 후 PDNS 일괄 삭제
         Set<DomainRecord> successSet = Collections.newSetFromMap(new IdentityHashMap<>());
         if (!allRecords.isEmpty()) {
             domainRecordService.setDeletePending(allRecords);
@@ -496,6 +504,7 @@ public class PDNSService {
             successSet.addAll(deleteSuccess);
         }
 
+        // 레코드가 전부 지워진 도메인과 부분 실패 도메인 분리
         List<UserDomain> fullyDeletedDomains = new ArrayList<>();
         List<DomainRecord> recordsToDeleteForFailedDomains = new ArrayList<>();
 
@@ -514,10 +523,12 @@ public class PDNSService {
             }
         }
 
+        // 부분 실패 도메인은 PDNS 삭제 성공한 레코드만 먼저 DB 정리
         if (!recordsToDeleteForFailedDomains.isEmpty()) {
             domainRecordService.deleteRecords(recordsToDeleteForFailedDomains);
         }
 
+        // 완전히 삭제된 도메인 DB 제거 및 삭제 지표 누적
         if (!fullyDeletedDomains.isEmpty()) {
             userDomainService.deleteUserDomains(fullyDeletedDomains);
             LocalDate today = LocalDate.now();
@@ -529,12 +540,16 @@ public class PDNSService {
         return fullyDeletedDomains;
     }
 
+    /**
+     * 유저 보유 도메인·레코드 전체 삭제 (일부라도 실패 시 예외 발생)
+     */
     public void deleteSubRecordsByUserId(Long userId) {
         List<UserDomain> userDomains = userDomainService.getUserDomains(userId);
         if (userDomains.isEmpty()) {
             return;
         }
 
+        // 보유 도메인 전체에 대해 분산 락 선점
         Map<String, String> domainLocks = new LinkedHashMap<>();
         try {
             for (UserDomain userDomain : userDomains) {
@@ -544,6 +559,7 @@ public class PDNSService {
                 }
             }
 
+            // 일괄 삭제 실행 (일부라도 실패하면 계정 삭제 중단)
             List<UserDomain> deletedDomains = this.deleteUserDomains(userDomains);
             if (deletedDomains.size() != userDomains.size()) {
                 throw new IllegalStateException("일부 도메인 삭제에 실패하여 계정 삭제를 중단했습니다.");
@@ -555,7 +571,9 @@ public class PDNSService {
         }
     }
 
-    // 관리자 정합성 점검용: 특정 존의 PowerDNS RRSet 목록 조회
+    /**
+     * 관리자 정합성 점검용: 특정 존의 PowerDNS RRSet 목록 조회
+     */
     public List<PDNSDto.ZoneRrset> getZoneRrsets(DomainZone zone) {
         PDNSDto.ZoneDetail detail = restClient.get()
                 .uri("zones/{zone}", zone.toFqdn())
@@ -573,12 +591,17 @@ public class PDNSService {
         return detail.getRrsets();
     }
 
-    // 관리자 정합성 동기화용: DB 레코드를 PowerDNS에 REPLACE 재등록
+    /**
+     * 관리자 정합성 동기화용: DB 레코드를 PowerDNS에 REPLACE 재등록
+     * @return {@code List<DomainRecord>} PDNS 반영 성공한 레코드 목록
+     */
     public List<DomainRecord> replaceDomainRecordsInPDNS(List<DomainRecord> domainRecords) {
         return this.actionSubRecordsInPDNS(domainRecords, Action.REPLACE);
     }
 
-    // 관리자 TTL 수정용: 단건 레코드의 변경된 TTL을 PowerDNS RRSet에 즉시 동기화
+    /**
+     * 관리자 TTL 수정용: 단건 레코드의 변경된 TTL을 PowerDNS RRSet에 즉시 동기화
+     */
     public void syncRecordTtlInPDNS(DomainRecord record) {
         List<DomainRecord> applied = this.actionSubRecordsInPDNS(List.of(record), Action.REPLACE);
         if (applied.isEmpty()) {
@@ -587,7 +610,9 @@ public class PDNSService {
         dailyMetricService.incrementRecordChange(LocalDate.now());
     }
 
-    // 관리자 정합성 동기화용: DB에 없는 PowerDNS 전용 레코드를 PowerDNS에서 직접 삭제
+    /**
+     * 관리자 정합성 동기화용: DB에 없는 PowerDNS 전용 레코드를 PowerDNS에서 직접 삭제
+     */
     public void deleteRrsetFromPDNS(FullDomain fullDomain, RecordType recordType) {
         PDNSDto.Rrset rrset = PDNSDto.Rrset.builder()
                 .name(fullDomain.toFqdn())
@@ -603,8 +628,7 @@ public class PDNSService {
     }
 
     /**
-     * 존 생성
-     * @param zone 존 VO
+     * 존 생성 (생성 후 전체 서버 존 캐시 갱신 전파)
      */
     public void createZone(DomainZone zone) {
         String fqdn = zone.toFqdn();
@@ -632,8 +656,7 @@ public class PDNSService {
     }
 
     /**
-     * 존 삭제
-     * @param zone 존 VO
+     * 존 삭제 (삭제 후 전체 서버 존 캐시 갱신 전파)
      */
     public void deleteZone(DomainZone zone) {
         restClient.delete()
@@ -658,12 +681,7 @@ public class PDNSService {
         }
     }
 
-    /**
-     * PDNS에 레코드 반영하는 공통 메서드
-     * @param domainRecords 도메인 레코드 목록
-     * @param action Action (REPLACE, DELETE)
-     * @return List<DomainRecord> PDNS 반영 성공한 엔티티 리스트
-     */
+    // PDNS에 레코드 반영하는 공통 메서드 (성공한 엔티티만 반환)
     private List<DomainRecord> actionSubRecordsInPDNS(List<DomainRecord> domainRecords, Action action) {
         // 성공한 엔티티만 담아서 반환함
         List<DomainRecord> successRecords = new ArrayList<>();
@@ -673,6 +691,7 @@ public class PDNSService {
         Map<DomainZone, List<DomainRecord>> zoneRecordsMap = new LinkedHashMap<>();   // 반환 용도
         Map<DomainZone, List<PDNSDto.Rrset>> zoneRrsetsMap = new LinkedHashMap<>();   // PDNS 요청 용도
 
+        // 존 단위로 묶어서 PDNS 요청용 RRSet 구성
         for (DomainRecord domainRecord : domainRecords) {
             UserDomain userDomain = domainRecord.getUserDomain();
             FullDomain fullDomain = userDomain.toFullDomain();
@@ -693,6 +712,7 @@ public class PDNSService {
             zoneRecordsMap.computeIfAbsent(zone, k -> new ArrayList<>()).add(domainRecord);
         }
 
+        // 존별로 PATCH 반영 후 보조 DNS에 NOTIFY 전송
         for (DomainZone zone : zoneRrsetsMap.keySet()) {
             try {
                 patchModifyRecord(zoneRrsetsMap.get(zone), zone);
@@ -711,11 +731,7 @@ public class PDNSService {
         return successRecords;
     }
 
-    /**
-     * 레코드 수정/삭제 공통 패치 메서드
-     * @param rrsets
-     * @param zone
-     */
+    // 레코드 수정/삭제 공통 패치 메서드
     private void patchModifyRecord(List<PDNSDto.Rrset> rrsets, DomainZone zone) {
         restClient.patch().uri("/zones/{zone}", zone.toFqdn())
                 .contentType(MediaType.APPLICATION_JSON)
@@ -735,6 +751,7 @@ public class PDNSService {
                 .body(Void.class);
     }
 
+    // PowerDNS에서 전체 존 목록 조회 후 유효한 존만 정규화해서 반환
     private Set<DomainZone> getRefreshZonesSet() {
         List<PDNSDto.ZoneName> zones = restClient.get()
                 .uri("zones")
@@ -764,21 +781,14 @@ public class PDNSService {
         return Collections.unmodifiableSet(normalizedZones);
     }
 
-    /**
-     * 유저의 최대 도메인 수 초과 체크
-     * @param user 유저 정보
-     * @return boolean 최대 도메인 수 초과 여부
-     */
+    // 유저의 최대 도메인 수 초과 체크 (초과 전이면 true)
     private boolean isNotOverMaxDomains(User user) {
         int currentRecords = userDomainService.getOwnedDomainCount(user.getId());
 
         return currentRecords < user.getMaxDomains();
     }
 
-    /**
-     * 보조 DNS 서버에 변경 사항 알림
-     * @param zone 업데이트 된 도메인 존
-     */
+    // 보조 DNS 서버에 변경 사항 알림
     private void notifyZone(DomainZone zone) {
         restClient.put().uri("/zones/{zone}/notify", zone.toFqdn())
                 .retrieve()
@@ -789,13 +799,14 @@ public class PDNSService {
                 .toBodilessEntity();
     }
 
+    /**
+     * 등록 가능한 존인지 캐시 목록 기준 확인
+     */
     public boolean isAllowZone(DomainZone zone) {
         return zone != null && this.cachedZones.contains(zone);
     }
 
-    /**
-     * CNAME 충돌 등으로 사전에 삭제되었던 기존 레코드들을 DB 및 PowerDNS에 원상 복구하는 메서드
-     */
+    // CNAME 충돌 등으로 사전에 삭제되었던 기존 레코드들을 DB 및 PowerDNS에 원상 복구하는 메서드
     private void restoreBackupRecords(UserDomain userDomain, List<DomainRecord> backupRecords) {
         List<DomainRecord> restoredList = new ArrayList<>();
         for (DomainRecord backup : backupRecords) {

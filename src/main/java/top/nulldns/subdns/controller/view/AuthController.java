@@ -17,11 +17,17 @@ import top.nulldns.subdns.service.domain.UserService;
 public class AuthController {
     private final UserService userService;
 
+    /**
+     * 로그인 페이지 반환
+     */
     @GetMapping("/login")
     public String login() {
         return "login";
     }
 
+    /**
+     * OAuth2 로그인 후처리 (가입자는 세션 생성 후 홈 이동, 미가입자는 가입 페이지로 이동)
+     */
     @GetMapping("/run-login")
     public String loginSuccess(OAuth2AuthenticationToken token, HttpSession session, Model model) {
         String provider = token.getAuthorizedClientRegistrationId();
@@ -45,6 +51,9 @@ public class AuthController {
         }
     }
 
+    /**
+     * OAuth2 신규 회원가입 처리 후 로그인 세션 생성
+     */
     @PostMapping("/signup")
     public String signupPost(OAuth2AuthenticationToken token, HttpSession session) {
         String provider = token.getAuthorizedClientRegistrationId();

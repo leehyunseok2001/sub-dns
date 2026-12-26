@@ -22,6 +22,9 @@ import java.util.NoSuchElementException;
 public class AuthRestController {
     private final AuthService authService;
 
+    /**
+     * 현재 로그인 사용자 ID 조회 (미로그인 시 401 반환)
+     */
     @GetMapping("/me")
     public ResponseEntity<IdDto> me(HttpSession session) {
         Long userId = (Long) session.getAttribute("userId");
@@ -32,6 +35,9 @@ public class AuthRestController {
                 : ResponseEntity.ok(new IdDto(id));
     }
 
+    /**
+     * 회원 탈퇴 처리 및 세션·보안 컨텍스트 초기화
+     */
     @DeleteMapping("/leave")
     public ResponseEntity<Void> leave(HttpSession session) {
         Long userId = (Long) session.getAttribute("userId");

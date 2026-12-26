@@ -20,6 +20,9 @@ public class BannedInterceptor implements HandlerInterceptor {
 
     private final UserService userService;
 
+    /**
+     * 로그인 사용자의 계정 존재 및 ACTIVE 상태 검증 (삭제·정지 시 세션 정리 후 차단)
+     */
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) throws Exception {
         HttpSession session = request.getSession(false);
@@ -35,6 +38,7 @@ public class BannedInterceptor implements HandlerInterceptor {
         String acceptHeader = request.getHeader("Accept");
         boolean isHtmlRequest = acceptHeader != null && acceptHeader.contains("text/html");
 
+        // DB에서 유저 조회 (삭제된 계정이면 세션 무효화 후 차단)
         User user;
         try {
             user = userService.getUserById(userId);
@@ -51,6 +55,7 @@ public class BannedInterceptor implements HandlerInterceptor {
             return false;
         }
 
+        // 정지·탈퇴 대기 등 비활성 계정은 세션 무효화 후 차단
         if (user.getStatus() != UserStatus.ACTIVE) {
             session.invalidate();
             SecurityContextHolder.clearContext();

@@ -29,11 +29,17 @@ public class DomainController {
     private final PDNSService pdnsService;
     private final CheckAdminService checkAdminService;
 
+    /**
+     * 내 도메인 목록 페이지 반환
+     */
     @GetMapping("/domains")
     public String domains() {
         return "domainList";
     }
 
+    /**
+     * 도메인 상세·신규 등록 페이지 반환 (소유 여부 또는 등록 가능 여부 검증)
+     */
     @GetMapping("/domains/detail")
     public String domainDetail(@RequestParam(required = false) String subDomain,
                                @RequestParam(required = false) String zone,

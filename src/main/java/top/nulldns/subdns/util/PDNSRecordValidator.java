@@ -57,6 +57,9 @@ public class PDNSRecordValidator {
             "mailgun.org", "firebaseapp.com", "supabase.co", "atlassian.net"
     );
 
+    /**
+     * 서브도메인 라벨 유효성 검증 (예약어·금지어·4~63자 형식 체크)
+     */
     public static boolean isValidLabel(DomainLabel label) {
         String value = label.value();
         if (EXACT_BLOCK_WORDS.contains(value)) {
@@ -71,6 +74,10 @@ public class PDNSRecordValidator {
     }
 
 
+    /**
+     * 레코드 타입별 값 유효성 검증
+     * @param isAdmin true면 CNAME 대상 검증 생략
+     */
     public static boolean validate(RecordType type, String content, boolean isAdmin) {
         return switch (type) {
             case A -> isIPv4(content);
@@ -80,10 +87,16 @@ public class PDNSRecordValidator {
         };
     }
 
+    /**
+     * IPv4 주소 형식 검증
+     */
     public static boolean isIPv4(String ip) {
         return IPV4_PATTERN.matcher(ip).matches();
     }
 
+    /**
+     * IPv6 주소 형식 검증 (대괄호·스코프 ID·공백 불가)
+     */
     public static boolean isIPv6(String ip) {
         if (!ip.contains(":") || ip.contains("[") || ip.contains("]") || ip.contains("%")) {
             return false;
@@ -98,6 +111,9 @@ public class PDNSRecordValidator {
         }
     }
 
+    /**
+     * CNAME 대상 도메인 형식 및 차단 호스트 여부 검증
+     */
     public static boolean isValidDomainName(String content) {
         String normalized = content.endsWith(".") ? content.substring(0, content.length() - 1) : content;
         if (normalized.isEmpty() || normalized.length() > 253) {
@@ -118,6 +134,9 @@ public class PDNSRecordValidator {
         return true;
     }
 
+    /**
+     * TXT 레코드 값 검증 (제어문자 차단, 포맷 후 255바이트 이내)
+     */
     public static boolean isValidTxt(String txt) {
         String raw = stripOuterQuotes(txt);
         if (raw.isEmpty()) {

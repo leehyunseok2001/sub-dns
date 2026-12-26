@@ -44,6 +44,9 @@ public class AdminService {
     private final DailyMetricService dailyMetricService;
 
     // --- 통계 ---
+    /**
+     * 관리자 대시보드용 전체 통계 요약 조회 (유저·도메인·존·레코드 타입별 집계)
+     */
     public Map<String, Object> getStatistics() {
         Map<String, Object> stats = new LinkedHashMap<>();
         int totalZones = pdnsService.getCachedZones().size();
@@ -67,13 +70,19 @@ public class AdminService {
         return stats;
     }
 
-    // 기간별(일·주·월·연) 통계 및 분포 조회
+    /**
+     * 기간별(일·주·월·연) 통계 및 분포 조회
+     * @param period daily, weekly, monthly, yearly (기본값 daily)
+     */
     public AdminStatsOverviewDto getStatsOverview(String period) {
         return dailyMetricService.buildOverview(period);
     }
 
     // --- 유저 관리 ---
-    // 관리자용 사용자 목록 페이징 조회 (권한·보유 도메인 수 함께 매핑)
+    /**
+     * 관리자용 사용자 목록 페이징 조회 (권한·보유 도메인 수 함께 매핑)
+     * @param sort 정렬 기준 (createdAt, maxDomains, id, domainCount / 예: createdAt,desc)
+     */
     public Page<AdminUserDto> searchUsersPaged(
             String query,
             String status,
@@ -101,6 +110,9 @@ public class AdminService {
         ));
     }
 
+    /**
+     * 관리자용 사용자 목록 검색 (query 비어 있으면 전체 조회)
+     */
     public List<AdminUserDto> searchUsers(String query) {
         List<User> users = (query == null || query.isBlank()) ? userService.getAllUsers() : userService.searchUsers(query);
         List<Long> userIds = users.stream().map(User::getId).toList();
@@ -131,12 +143,19 @@ public class AdminService {
     }
 
     // --- 도메인 관리 ---
+    /**
+     * 관리자용 도메인 목록 검색 페이징 조회 (query 비어 있으면 전체 조회)
+     */
     public Page<AdminDomainDto> searchDomainsPaged(String query, Pageable pageable) {
         Page<UserDomain> domains = userDomainService.searchDomainsPaged(query, pageable);
         return mapDomainPageToDto(domains);
     }
 
-    // 관리자용 도메인 목록 복합 필터·정렬 페이징 조회
+    /**
+     * 관리자용 도메인 목록 복합 필터·정렬 페이징 조회
+     * @param quick 빠른 상태 필터 (ALL, ACTIVE, SOON30, PENDING, EXPIRED)
+     * @param sort  정렬 기준 (expiryDate, createdAt, fullDomain, label / 예: expiryDate,asc)
+     */
     public Page<AdminDomainDto> searchDomainsPaged(
             String query,
             String quick,
@@ -153,11 +172,17 @@ public class AdminService {
         return mapDomainPageToDto(domains);
     }
 
-    // 도메인 빠른 상태 탭별 건수 조회
+    /**
+     * 도메인 빠른 상태 탭별 건수 조회
+     * @param ownerId 특정 소유자 기준 집계 (null이면 전체)
+     */
     public Map<String, Long> getDomainCounts(Long ownerId) {
         return userDomainService.getDomainQuickCounts(ownerId);
     }
 
+    /**
+     * 특정 사용자 보유 도메인 목록 조회 (레코드·소유자 보유 건수 포함)
+     */
     public List<AdminDomainDto> getDomainsByUser(Long userId) {
         List<UserDomain> userDomains = userDomainService.getUserDomains(userId);
         Map<Long, List<DomainRecord>> recordsMap = fetchRecordsGroupedByDomainId(userDomains);
@@ -204,8 +229,12 @@ public class AdminService {
         userDomainService.updateExpiryDate(domainId, newExpiryDate);
     }
 
-    // 단건 레코드 TTL 수정: 60~86400 검증 -> 도메인 분산 락 -> 소속 검증 -> DB 반영 -> PDNS 동기화(실패 시 원복)
+    /**
+     * 단건 레코드 TTL 수정 (실패 시 이전 TTL로 원복)
+     * @param ttl 60~86400 (초)
+     */
     public void updateRecordTtl(Long domainId, Long recordId, int ttl) {
+        // TTL 범위 확인 및 락 키용 도메인 사전 조회
         if (ttl < 60 || ttl > 86400) {
             throw new IllegalArgumentException("TTL은 60초 이상 86400초 이하로 입력해야 합니다.");
         }
@@ -215,9 +244,11 @@ public class AdminService {
             throw new NoSuchElementException("존재하지 않는 도메인입니다.");
         }
 
+        // 같은 도메인 동시 수정 막으려고 도메인 단위 락 잡음
         String lockKey = LockService.domainLockKey(domain.toFullDomain());
         String lockValue = lockService.lock(lockKey);
         try {
+            // 락 획득 후 최신 도메인·레코드 소속 및 삭제 대기 여부 재검증
             UserDomain targetDomain = userDomainService.getUserDomainById(domainId);
             if (targetDomain == null) {
                 throw new NoSuchElementException("존재하지 않는 도메인입니다.");
@@ -235,11 +266,13 @@ public class AdminService {
                 throw new IllegalStateException("삭제 대기 중인 레코드의 TTL은 수정할 수 없습니다.");
             }
 
+            // DB TTL 먼저 갱신 후 PowerDNS 동기화
             Integer previousTtl = record.getTtl();
             domainRecordService.updateTtl(record, ttl);
             try {
                 pdnsService.syncRecordTtlInPDNS(record);
             } catch (RuntimeException e) {
+                // PDNS 동기화 실패 시 이전 TTL로 DB 원복
                 try {
                     domainRecordService.updateTtl(record, previousTtl != null ? previousTtl : 3600);
                 } catch (Exception rollbackEx) {
@@ -252,6 +285,7 @@ public class AdminService {
         }
     }
 
+    // 도메인 ID별 레코드 목록 배치 조회 (N+1 방지)
     private Map<Long, List<DomainRecord>> fetchRecordsGroupedByDomainId(List<UserDomain> domains) {
         if (domains.isEmpty()) {
             return Map.of();
@@ -263,12 +297,16 @@ public class AdminService {
                 .collect(Collectors.groupingBy(r -> r.getUserDomain().getId()));
     }
 
+    /**
+     * 도메인 소유권 이전 (새 소유자·도메인 분산 락 획득 후 한도 검증 및 이전)
+     */
     public void transferDomainOwnership(Long domainId, Long newUserId) {
         UserDomain domain = userDomainService.getUserDomainById(domainId);
         if (domain == null) {
             throw new NoSuchElementException("존재하지 않는 도메인입니다.");
         }
 
+        // 한도 초과·동시 수정 막으려고 새 소유자 유저 락 -> 도메인 락 순으로 획득
         String userLockKey = LOCK_KEY_PREFIX + "user:" + newUserId;
         String domainLockKey = LockService.domainLockKey(domain.toFullDomain());
 
@@ -276,6 +314,7 @@ public class AdminService {
         try {
             String domainLockValue = lockService.lock(domainLockKey);
             try {
+                // 락 획득 후 도메인 상태·새 소유자 활성 상태·최대 도메인 한도 재검증
                 UserDomain target = userDomainService.getUserDomainById(domainId);
                 if (target == null) {
                     throw new NoSuchElementException("존재하지 않는 도메인입니다.");
@@ -303,6 +342,9 @@ public class AdminService {
         }
     }
 
+    /**
+     * 관리자 권한으로 도메인 강제 삭제 (도메인 분산 락 획득 후 PDNS·DB 일괄 삭제)
+     */
     public void deleteDomainForce(Long domainId) {
         UserDomain domain = userDomainService.getUserDomainById(domainId);
         if (domain == null) {
@@ -323,14 +365,22 @@ public class AdminService {
     }
 
     // --- 존 관리 ---
+    /**
+     * PowerDNS 신규 존 추가 (생성 후 전체 서버 존 캐시 갱신 전파)
+     */
     public void addZone(DomainZone zone) {
         pdnsService.createZone(zone);
     }
 
+    /**
+     * 존 및 소속 도메인 전체 삭제 (소속 도메인 락 선점 후 PDNS 존·DB 일괄 정리)
+     * @return boolean 삭제 완료 시 true
+     */
     public boolean deleteEndsWithZone(DomainZone zone) {
         List<UserDomain> userDomains = userDomainService.getDomainsByZone(zone);
         Map<String, String> domainLocks = new LinkedHashMap<>();
         try {
+            // 소속 도메인 전체 락 선점 후 삭제 대기 전환
             for (UserDomain domain : userDomains) {
                 String lockKey = LockService.domainLockKey(domain.toFullDomain());
                 if (!domainLocks.containsKey(lockKey)) {
@@ -344,6 +394,7 @@ public class AdminService {
 
             pdnsService.deleteZone(zone);
 
+            // 소속 도메인 DB 일괄 삭제 및 삭제 지표 누적
             if (!userDomains.isEmpty()) {
                 userDomainService.deleteUserDomains(userDomains);
                 LocalDate today = LocalDate.now();
@@ -359,6 +410,9 @@ public class AdminService {
         }
     }
 
+    /**
+     * 캐시된 관리 존 목록 조회
+     */
     public Set<PDNSDto.ZoneName> getZones() {
         return pdnsService.getCachedZones().stream()
                 .map(z -> PDNSDto.ZoneName.builder().name(z.value()).build())
@@ -370,7 +424,9 @@ public class AdminService {
 
     private record PdnsEntry(String content, Integer ttl) {}
 
-    // PowerDNS 존 전체 RRSet과 운영 DB 레코드를 비교해 불일치 항목 탐지 (존 Apex SOA/NS 제외)
+    /**
+     * PowerDNS 존 전체 RRSet과 운영 DB 레코드를 비교해 불일치 항목 탐지 (존 Apex SOA/NS 제외)
+     */
     public AdminSyncDto.SyncReport checkSyncConsistency() {
         Set<DomainZone> zones = pdnsService.getCachedZones();
         List<AdminSyncDto.SyncItem> items = new ArrayList<>();
@@ -382,6 +438,7 @@ public class AdminService {
             String zoneFqdn = zone.toFqdn();
             String suffix = "." + zoneFqdn;
 
+            // PowerDNS RRSet에서 비교 대상 레코드 수집
             Map<SyncKey, PdnsEntry> pdnsMap = new LinkedHashMap<>();
             for (PDNSDto.ZoneRrset rrset : pdnsService.getZoneRrsets(zone)) {
                 if (rrset == null || rrset.getName() == null || rrset.getType() == null) {
@@ -415,6 +472,7 @@ public class AdminService {
                         new PdnsEntry(activeContent, rrset.getTtl() != null ? rrset.getTtl() : 3600));
             }
 
+            // 운영 DB의 해당 존 레코드 수집
             Map<SyncKey, DomainRecord> dbMap = new LinkedHashMap<>();
             List<UserDomain> zoneDomains = userDomainService.getDomainsByZone(zone);
             Map<Long, List<DomainRecord>> recordsByDomain = fetchRecordsGroupedByDomainId(zoneDomains);
@@ -427,7 +485,7 @@ public class AdminService {
                 }
             }
 
-            // 1) PowerDNS 기준 비교 (PDNS_ONLY / CONTENT_MISMATCH)
+            // PowerDNS 기준 비교 (PDNS_ONLY / CONTENT_MISMATCH)
             for (Map.Entry<SyncKey, PdnsEntry> entry : pdnsMap.entrySet()) {
                 SyncKey key = entry.getKey();
                 PdnsEntry pdns = entry.getValue();
@@ -465,7 +523,7 @@ public class AdminService {
                 }
             }
 
-            // 2) 운영 DB 기준 비교 (DB_ONLY)
+            // 운영 DB 기준 비교 (DB_ONLY)
             for (Map.Entry<SyncKey, DomainRecord> entry : dbMap.entrySet()) {
                 SyncKey key = entry.getKey();
                 if (!pdnsMap.containsKey(key)) {
@@ -498,6 +556,7 @@ public class AdminService {
                 .build();
     }
 
+    // 비활성화되지 않은 첫 번째 PowerDNS 레코드 값 추출 (없으면 null)
     private String extractActivePdnsContent(List<PDNSDto.Record> records) {
         if (records == null || records.isEmpty()) {
             return null;
@@ -509,7 +568,9 @@ public class AdminService {
                 .orElse(null);
     }
 
-    // PowerDNS에만 존재하는 레코드를 현재 관리자 계정으로 운영 DB에 귀속(등록·갱신)
+    /**
+     * PowerDNS에만 존재하는 레코드를 현재 관리자 계정으로 운영 DB에 귀속(등록·갱신)
+     */
     public AdminSyncDto.SyncActionResult importPdnsRecordsToDb(Long adminUserId, List<AdminSyncDto.SyncActionItem> items) {
         if (items == null || items.isEmpty()) {
             throw new IllegalArgumentException("처리할 항목이 비어있습니다.");
@@ -520,6 +581,7 @@ public class AdminService {
 
         for (AdminSyncDto.SyncActionItem item : items) {
             try {
+                // 항목 도메인·타입·값 검증 후 도메인 락 획득
                 FullDomain fullDomain = parseFullDomainFromSyncItem(item.getFullDomain());
                 RecordType recordType = RecordType.of(item.getRecordType());
                 if (item.getPdnsContent() == null || item.getPdnsContent().isBlank()) {
@@ -530,6 +592,7 @@ public class AdminService {
                 String lockKey = LockService.domainLockKey(fullDomain);
                 String lockValue = lockService.lock(lockKey);
                 try {
+                    // 도메인 없으면 관리자 소유(만료 999년)로 생성하고 레코드 등록·갱신
                     UserDomain userDomain = userDomainService.getUserDomain(fullDomain)
                             .orElseGet(() -> userDomainService.createUserDomain(
                                     adminUser, fullDomain, LocalDate.now().plusYears(999), Status.ACTIVE
@@ -561,7 +624,10 @@ public class AdminService {
                 .build();
     }
 
-    // 운영 DB에만 존재하는 레코드를 PowerDNS에 재등록 (claimByAdmin=true 시 현재 관리자로 소유권 귀속 후 재등록)
+    /**
+     * 운영 DB에만 존재하는 레코드를 PowerDNS에 재등록
+     * @param claimByAdmin true면 현재 관리자로 소유권 귀속 후 재등록
+     */
     public AdminSyncDto.SyncActionResult recreateDbRecordsInPdns(
             Long adminUserId, boolean claimByAdmin, List<AdminSyncDto.SyncActionItem> items) {
         if (items == null || items.isEmpty()) {
@@ -573,6 +639,7 @@ public class AdminService {
 
         for (AdminSyncDto.SyncActionItem item : items) {
             try {
+                // 레코드 사전 조회 후 도메인 락 획득
                 if (item.getRecordId() == null) {
                     throw new IllegalArgumentException("레코드 ID가 필요합니다.");
                 }
@@ -582,11 +649,14 @@ public class AdminService {
                 String lockKey = LockService.domainLockKey(userDomain.toFullDomain());
                 String lockValue = lockService.lock(lockKey);
                 try {
+                    // 락 획득 후 최신 레코드 재조회 및 관리자 귀속 처리
                     DomainRecord latest = domainRecordRepository.findById(item.getRecordId())
                             .orElseThrow(() -> new NoSuchElementException("레코드를 찾을 수 없습니다: " + item.getRecordId()));
                     if (claimByAdmin) {
                         userDomainService.transferOwnership(latest.getUserDomain().toFullDomain(), adminUser);
                     }
+
+                    // PowerDNS 재등록 후 레코드·도메인 상태 ACTIVE 확정
                     List<DomainRecord> applied = pdnsService.replaceDomainRecordsInPDNS(List.of(latest));
                     if (applied.isEmpty()) {
                         throw new IllegalStateException("PowerDNS 재등록에 실패했습니다.");
@@ -612,7 +682,9 @@ public class AdminService {
                 .build();
     }
 
-    // PowerDNS에만 존재하는 레코드를 PowerDNS에서 직접 삭제
+    /**
+     * PowerDNS에만 존재하는 레코드를 PowerDNS에서 직접 삭제
+     */
     public AdminSyncDto.SyncActionResult deletePdnsOnlyRecords(List<AdminSyncDto.SyncActionItem> items) {
         if (items == null || items.isEmpty()) {
             throw new IllegalArgumentException("처리할 항목이 비어있습니다.");
@@ -622,6 +694,7 @@ public class AdminService {
 
         for (AdminSyncDto.SyncActionItem item : items) {
             try {
+                // 도메인·타입 파싱 후 도메인 락 잡고 PDNS에서 RRSet 직접 삭제
                 FullDomain fullDomain = parseFullDomainFromSyncItem(item.getFullDomain());
                 RecordType recordType = RecordType.of(item.getRecordType());
                 String lockKey = LockService.domainLockKey(fullDomain);
@@ -645,7 +718,9 @@ public class AdminService {
                 .build();
     }
 
-    // 운영 DB에만 존재하는 레코드를 DB에서 삭제 (남은 레코드 0개면 도메인도 정리)
+    /**
+     * 운영 DB에만 존재하는 레코드를 DB에서 삭제 (남은 레코드 0개면 도메인도 정리)
+     */
     public AdminSyncDto.SyncActionResult deleteDbOnlyRecords(List<AdminSyncDto.SyncActionItem> items) {
         if (items == null || items.isEmpty()) {
             throw new IllegalArgumentException("처리할 항목이 비어있습니다.");
@@ -655,6 +730,7 @@ public class AdminService {
 
         for (AdminSyncDto.SyncActionItem item : items) {
             try {
+                // 레코드 사전 조회 후 도메인 락 획득
                 if (item.getRecordId() == null) {
                     throw new IllegalArgumentException("레코드 ID가 필요합니다.");
                 }
@@ -664,6 +740,7 @@ public class AdminService {
                 String lockKey = LockService.domainLockKey(userDomain.toFullDomain());
                 String lockValue = lockService.lock(lockKey);
                 try {
+                    // 락 획득 후 레코드 삭제 (해당 도메인에 남은 레코드 없으면 도메인도 제거)
                     DomainRecord latest = domainRecordRepository.findById(item.getRecordId()).orElse(null);
                     if (latest != null) {
                         UserDomain ownerDomain = latest.getUserDomain();
@@ -689,6 +766,7 @@ public class AdminService {
                 .build();
     }
 
+    // 캐시된 관리 존 목록 기준으로 전체 도메인 문자열을 FullDomain으로 파싱
     private FullDomain parseFullDomainFromSyncItem(String fullDomainStr) {
         if (fullDomainStr == null || fullDomainStr.isBlank()) {
             throw new IllegalArgumentException("도메인 정보가 비어있습니다.");

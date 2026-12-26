@@ -38,16 +38,25 @@ public class GlobalConfig {
         return appVersion;
     }
 
+    /**
+     * 세션 로그인 여부 확인
+     */
     @ModelAttribute("isLoggedIn")
     public boolean isLoggedIn(HttpSession session) {
         return session.getAttribute("userId") != null;
     }
 
+    /**
+     * 세션 로그인 사용자 ID (미로그인 시 null)
+     */
     @ModelAttribute("userId")
     public String userId(HttpSession session) {
         return (String) session.getAttribute("id");
     }
 
+    /**
+     * 세션 사용자의 관리자 여부 확인
+     */
     @ModelAttribute("isAdmin")
     public boolean isAdmin(HttpSession session) {
         Long userId = (Long) session.getAttribute("userId");

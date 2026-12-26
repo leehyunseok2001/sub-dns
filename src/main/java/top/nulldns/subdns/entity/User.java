@@ -52,10 +52,16 @@ public class User extends BaseTimeEntity {
     @Column(nullable = false, length = 20)
     private UserStatus status = UserStatus.ACTIVE;
 
+    /**
+     * 탈퇴 대기(DELETE_PENDING) 상태로 전환
+     */
     public void setDeletePending() {
         this.status = UserStatus.DELETE_PENDING;
     }
 
+    /**
+     * 계정 정지(BANNED) 상태 여부
+     */
     public boolean isBanned() {
         return this.status == UserStatus.BANNED;
     }

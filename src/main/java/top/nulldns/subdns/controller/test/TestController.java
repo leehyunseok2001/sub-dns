@@ -48,9 +48,12 @@ public class TestController {
     private final DomainRecordService domainRecordService;
 
     private static final String TEST_PROVIDER = "test_provider";
-    private static final DomainZone TEST_ZONE = DomainZone.of("nulldns.top"); // Assuming this is one of the cachedZones
+    private static final DomainZone TEST_ZONE = DomainZone.of("nulldns.top"); // 기본 테스트 존
     private static final int MAX_TEST_RECORDS = 10;
 
+    /**
+     * 개발용 통합 테스트 실행 UI 페이지 반환
+     */
     @GetMapping("/test")
     @ResponseBody
     public String testUi() {
@@ -125,6 +128,9 @@ public class TestController {
         return html.toString();
     }
 
+    /**
+     * 선택한 시나리오별 통합 테스트 실행 및 결과 HTML 반환
+     */
     @PostMapping("/test/execute")
     @ResponseBody
     public String executeTests(HttpSession session, @RequestParam(required = false) List<Integer> steps) {

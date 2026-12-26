@@ -67,7 +67,6 @@ public class DomainRecord extends BaseUpdatedDateEntity {
         this.content = content;
     }
 
-    // 관리자 TTL 수정 시 레코드 TTL 값 갱신
     public void updateTtl(int ttl) {
         this.ttl = ttl;
     }

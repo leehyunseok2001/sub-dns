@@ -23,6 +23,11 @@ public class LockService {
         return DOMAIN_LOCK_KEY_PREFIX + domain.value();
     }
 
+    /**
+     * Redis 분산 락 획득 (이미 점유 중이면 ConcurrencyFailureException 발생, TTL 60초)
+     * @param key 락 키 (내부적으로 lock: 접두사 자동 부착)
+     * @return String unlock 시 본인 락 검증에 사용할 토큰 값
+     */
     public String lock(String key) {
         String value = UUID.randomUUID().toString();
 
@@ -35,6 +40,11 @@ public class LockService {
         return value;
     }
 
+    /**
+     * Redis 분산 락 해제 (Lua 스크립트로 토큰 일치 시에만 원자적 삭제)
+     * @param key   락 키 (lock: 접두사 제외)
+     * @param value lock() 호출 시 발급받은 토큰 값
+     */
     public void unlock(String key, String value) {
         String script = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end";
         redisTemplate.execute(

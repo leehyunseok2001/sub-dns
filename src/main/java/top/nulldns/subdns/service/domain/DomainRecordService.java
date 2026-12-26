@@ -23,6 +23,9 @@ public class DomainRecordService {
 
     private final DomainRecordRepository domainRecordRepository;
 
+    /**
+     * 레코드 저장 (부모 도메인 컬렉션이 이미 초기화된 경우 양방향 동기화 포함)
+     */
     public DomainRecord createRecord(UserDomain userDomain, RecordType recordType, String content, Integer ttl, Status status) {
         DomainRecord record = DomainRecord.builder()
                 .userDomain(userDomain)
@@ -49,12 +52,16 @@ public class DomainRecordService {
         domainRecordRepository.save(record);
     }
 
-    // 레코드 ID 단건 조회 (관리자 TTL 수정용)
+    /**
+     * 레코드 ID 단건 조회 (관리자 TTL 수정용)
+     */
     public Optional<DomainRecord> getRecordById(Long recordId) {
         return domainRecordRepository.findById(recordId);
     }
 
-    // 레코드 TTL 변경 후 DB 저장
+    /**
+     * 레코드 TTL 변경 후 DB 저장
+     */
     public void updateTtl(DomainRecord record, int ttl) {
         record.updateTtl(ttl);
         domainRecordRepository.save(record);
@@ -74,6 +81,9 @@ public class DomainRecordService {
         domainRecordRepository.saveAll(records);
     }
 
+    /**
+     * 레코드 일괄 삭제 (초기화된 부모 도메인 컬렉션에서도 함께 제거)
+     */
     public void deleteRecords(List<DomainRecord> records) {
         for (DomainRecord record : records) {
             detachFromInitializedParent(record);
@@ -81,6 +91,7 @@ public class DomainRecordService {
         domainRecordRepository.deleteAll(records);
     }
 
+    // 부모 records 컬렉션이 이미 로드된 경우에만 지연 로딩 안 타게 연관 제거
     private void detachFromInitializedParent(DomainRecord record) {
         UserDomain parent = record.getUserDomain();
         if (parent != null && Hibernate.isInitialized(parent) && Hibernate.isInitialized(parent.getRecords())) {
@@ -108,6 +119,9 @@ public class DomainRecordService {
         );
     }
 
+    /**
+     * 도메인의 유효 레코드 조회 (DELETE_PENDING만 제외)
+     */
     public List<DomainRecord> getActiveRecordsByDomain(FullDomain fullDomain) {
         return domainRecordRepository.findByUserDomain_LabelAndUserDomain_ZoneAndStatusNot(
                 fullDomain.labelValue(), fullDomain.zoneValue(), Status.DELETE_PENDING
@@ -122,6 +136,9 @@ public class DomainRecordService {
         return domainRecordRepository.findByStatus(status);
     }
 
+    /**
+     * 도메인의 유효 레코드를 DTO 목록으로 조회 (DELETE_PENDING 제외)
+     */
     public List<SubDomainDto> getRecordDTOs(FullDomain fullDomain) {
         List<DomainRecord> records = domainRecordRepository
                 .findByUserDomain_LabelAndUserDomain_ZoneAndStatusNot(
@@ -133,6 +150,10 @@ public class DomainRecordService {
                 .toList();
     }
 
+    /**
+     * 레코드 타입별 건수 집계 조회
+     * @return {@code List<Object[]>} [RecordType, 건수] 배열 목록
+     */
     public List<Object[]> getRecordTypeStats() {
         return domainRecordRepository.countByRecordType();
     }

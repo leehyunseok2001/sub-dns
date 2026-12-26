@@ -23,6 +23,10 @@ public interface UserRepository extends JpaRepository<User, Long> {
 
     List<User> findByProviderIdContaining(String providerId);
 
+    /**
+     * 관리자 사용자 목록 복합 필터 검색 (ID·소셜 정보 통합 검색)
+     * @param role ADMIN, USER (null이면 전체)
+     */
     @Query("""
             SELECT u FROM User u
             WHERE (:query IS NULL OR
@@ -43,6 +47,10 @@ public interface UserRepository extends JpaRepository<User, Long> {
             Pageable pageable
     );
 
+    /**
+     * 관리자 사용자 목록 복합 필터 검색 (보유 도메인 수 오름차순, 동률 시 ID 오름차순)
+     * @param role ADMIN, USER (null이면 전체)
+     */
     @Query(
             value = """
                     SELECT u FROM User u
@@ -78,6 +86,10 @@ public interface UserRepository extends JpaRepository<User, Long> {
             Pageable pageable
     );
 
+    /**
+     * 관리자 사용자 목록 복합 필터 검색 (보유 도메인 수 내림차순, 동률 시 ID 오름차순)
+     * @param role ADMIN, USER (null이면 전체)
+     */
     @Query(
             value = """
                     SELECT u FROM User u

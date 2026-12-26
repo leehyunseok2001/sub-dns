@@ -16,6 +16,9 @@ public class WebConfig implements WebMvcConfigurer {
     private final AdminInterceptor adminInterceptor;
     private final VisitTrackingInterceptor visitTrackingInterceptor;
 
+    /**
+     * 정지 유저 차단·관리자 권한 검증·방문자 집계 인터셉터 경로별 등록
+     */
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
         registry.addInterceptor(bannedInterceptor)

@@ -25,6 +25,10 @@ import java.net.URI;
 @RequiredArgsConstructor
 public class SecurityConfig {
     private final StorageProperties storageProperties;
+
+    /**
+     * Spring Security 필터 체인 구성 (CSRF·OAuth2·경로 인가·CSP 필터)
+     */
     @Bean
     public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
         CsrfTokenRequestAttributeHandler requestHandler = new CsrfTokenRequestAttributeHandler();
@@ -73,7 +77,9 @@ public class SecurityConfig {
         return http.build();
     }
 
-    // staticUrl에서 scheme://host[:port] 출처만 추출 (CSP 소스용)
+    /**
+     * staticUrl에서 scheme://host[:port] 출처만 추출 (CSP 소스용)
+     */
     static String extractOrigin(String staticUrl) {
         if (staticUrl == null || staticUrl.isBlank()) {
             return "";
@@ -116,6 +122,9 @@ public class SecurityConfig {
                     + "object-src 'none'; base-uri 'self'; frame-ancestors 'self'";
         }
 
+        /**
+         * 요청 경로별 CSP 헤더 설정 (/admin 엄격, 일반 Report-Only, /test 제외)
+         */
         @Override
         protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
                 throws ServletException, IOException {
@@ -130,6 +139,9 @@ public class SecurityConfig {
     }
 
     private static final class CsrfCookieFilter extends OncePerRequestFilter {
+        /**
+         * 지연 로딩된 CSRF 토큰을 평가해 XSRF-TOKEN 쿠키 발급 보장
+         */
         @Override
         protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
                 throws ServletException, IOException {

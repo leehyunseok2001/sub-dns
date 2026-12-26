@@ -53,17 +53,25 @@ public class PDNSRestController {
         }
     }
 
+    /**
+     * 잘못된 입력 예외 시 400 Bad Request 반환
+     */
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<Void> handleIllegalArgument(IllegalArgumentException e) {
         return ResponseEntity.status(HttpStatus.BAD_REQUEST).build();
     }
 
-    // 분산 락 경합 시 409 Conflict 반환
+    /**
+     * 분산 락 경합 시 409 Conflict 반환
+     */
     @ExceptionHandler(ConcurrencyFailureException.class)
     public ResponseEntity<Void> handleConcurrencyFailure(ConcurrencyFailureException e) {
         return ResponseEntity.status(HttpStatus.CONFLICT).build();
     }
 
+    /**
+     * 서브도메인 만료일 연장 요청 처리
+     */
     @PatchMapping("/update-record/{subDomain}/{zone}")
     public ResponseEntity<Void> updateRecord(HttpSession session, @PathVariable String subDomain, @PathVariable String zone) {
         if (!isLoggedIn(session)) {
@@ -87,6 +95,9 @@ public class PDNSRestController {
         return ResponseEntity.ok().build();
     }
 
+    /**
+     * 서브도메인 및 소속 레코드 삭제 요청 처리
+     */
     @DeleteMapping("/delete-record/{subDomain}/{zone}")
     public ResponseEntity<Void> deleteRecord(HttpSession session, @PathVariable String subDomain, @PathVariable String zone) {
         if (!isLoggedIn(session)) {
@@ -114,7 +125,9 @@ public class PDNSRestController {
         return ResponseEntity.status(HttpStatus.NO_CONTENT).build();
     }
 
-    // 도메인 레코드 일괄 동기화
+    /**
+     * 도메인 레코드 일괄 동기화
+     */
     @PutMapping("/records")
     public ResponseEntity<Void> syncRecords(@RequestBody PDNSDto.SyncRecordsRequest request, HttpSession session) {
         if (!isLoggedIn(session)) {
@@ -157,6 +170,9 @@ public class PDNSRestController {
         return ResponseEntity.ok().build();
     }
 
+    /**
+     * 로그인 사용자 보유 도메인 목록 조회 (삭제 대기 제외, 없으면 404 반환)
+     */
     @GetMapping("/my-domains")
     public ResponseEntity<List<HaveDomainsDto>> myDomains(HttpSession session) {
         if (!isLoggedIn(session)) {
@@ -180,6 +196,9 @@ public class PDNSRestController {
         return ResponseEntity.ok(haveDomains);
     }
 
+    /**
+     * 서브도메인 레코드 목록 조회 (신규 등록 가능한 미소유 도메인은 빈 목록 반환)
+     */
     @GetMapping("/get-records/{subDomain}/{zone}")
     public ResponseEntity<List<SubDomainDto>> getRecords(
             @PathVariable String subDomain,
@@ -212,6 +231,9 @@ public class PDNSRestController {
         return ResponseEntity.ok(subDomains);
     }
 
+    /**
+     * 서브도메인 라벨의 허용 존별 등록 가능 여부 조회
+     */
     @GetMapping("/available-domains/{subDomain}")
     public ResponseEntity<PDNSDto.CanAddSubDomainZones> availableDomains(@PathVariable String subDomain, HttpSession session) {
         DomainLabel label = null;

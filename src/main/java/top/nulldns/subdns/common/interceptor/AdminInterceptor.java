@@ -15,6 +15,9 @@ public class AdminInterceptor implements HandlerInterceptor {
 
     private final CheckAdminService checkAdminService;
 
+    /**
+     * 관리자 권한 체크 (비관리자면 HTML은 홈 리다이렉트, API는 403 반환)
+     */
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) throws Exception {
         HttpSession session = request.getSession(false);

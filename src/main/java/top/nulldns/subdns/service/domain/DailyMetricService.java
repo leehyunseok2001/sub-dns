@@ -39,7 +39,6 @@ public class DailyMetricService {
     private final UserDomainRepository userDomainRepository;
     private final DomainRecordRepository domainRecordRepository;
 
-    // 일일 접속자·가입·도메인·레코드·만료/삭제 지표 누적
     public void incrementVisit(LocalDate date) {
         incrementSafely(date, DailyMetric::incrementVisit, "visit");
     }
@@ -60,18 +59,29 @@ public class DailyMetricService {
         incrementSafely(date, DailyMetric::incrementDeletedOrExpired, "deletedOrExpired");
     }
 
-    // 해당 날짜 지표 조회 (없으면 0으로 채운 빈 객체 반환)
+    /**
+     * 해당 날짜 지표 조회 (없으면 0으로 채운 빈 객체 반환)
+     * @param date 조회할 날짜 (null이면 오늘)
+     */
     public DailyMetric getMetricOrEmpty(LocalDate date) {
         LocalDate targetDate = (date != null) ? date : LocalDate.now();
         return dailyMetricRepository.findById(targetDate)
                 .orElseGet(() -> DailyMetric.empty(targetDate));
     }
 
-    // 일일·주간·월간·연간 통계 및 존·레코드 분포 조합 반환
+    /**
+     * 일일·주간·월간·연간 통계 및 존·레코드 분포 조합 반환
+     * @param period daily, weekly, monthly, yearly 중 하나 (기본 daily)
+     */
     public AdminStatsOverviewDto buildOverview(String period) {
         return buildOverview(period, LocalDate.now());
     }
 
+    /**
+     * 기준일 지정 일일·주간·월간·연간 통계 및 존·레코드 분포 조합 반환
+     * @param period daily, weekly, monthly, yearly 중 하나 (기본 daily)
+     * @param today  집계 기준일 (null이면 오늘)
+     */
     public AdminStatsOverviewDto buildOverview(String period, LocalDate today) {
         LocalDate baseDate = (today != null) ? today : LocalDate.now();
         String normalizedPeriod = normalizePeriod(period);
@@ -103,6 +113,7 @@ public class DailyMetricService {
         }
     }
 
+    // 날짜 행 조회(없으면 빈 객체) 후 지표 증가 및 즉시 flush
     private void applyAndSave(LocalDate targetDate, Consumer<DailyMetric> mutator) {
         DailyMetric metric = dailyMetricRepository.findById(targetDate)
                 .orElseGet(() -> DailyMetric.empty(targetDate));
@@ -110,6 +121,7 @@ public class DailyMetricService {
         dailyMetricRepository.saveAndFlush(metric);
     }
 
+    // 기간 문자열 정규화 (지원 외 값은 daily로 폴백)
     private String normalizePeriod(String period) {
         if (period == null || period.isBlank()) {
             return "daily";
@@ -127,6 +139,7 @@ public class DailyMetricService {
             List<DistributionItem> zoneDistribution,
             List<DistributionItem> recordTypeDistribution
     ) {
+        // 최근 7일치 일별 지표 조회 후 날짜별 시계열 구성
         LocalDate start = today.minusDays(6);
         Map<LocalDate, DailyMetric> metricMap = loadMetricsMap(start, today);
 
@@ -137,6 +150,7 @@ public class DailyMetricService {
             series.add(new SeriesPoint(d.format(DAILY_LABEL_FORMAT), m.getVisitCount(), m.getNewDomainCount()));
         }
 
+        // 오늘·전일 집계 비교로 KPI 생성
         Aggregate curr = Aggregate.from(metricMap.getOrDefault(today, DailyMetric.empty(today)));
         Aggregate prev = Aggregate.from(metricMap.getOrDefault(today.minusDays(1), DailyMetric.empty(today.minusDays(1))));
         List<KpiItem> kpis = buildKpis("일일", "전일 대비", curr, prev);
@@ -157,11 +171,13 @@ public class DailyMetricService {
             List<DistributionItem> zoneDistribution,
             List<DistributionItem> recordTypeDistribution
     ) {
+        // 5주 전 월요일부터 오늘까지 일별 지표 일괄 조회
         LocalDate currentWeekStart = today.with(DayOfWeek.MONDAY);
         LocalDate firstWeekStart = currentWeekStart.minusWeeks(5);
         List<DailyMetric> metrics = dailyMetricRepository
                 .findByMetricDateBetweenOrderByMetricDateAsc(firstWeekStart, today);
 
+        // 6개 주간 버킷별 합산 및 월별 주차 라벨 생성 (마지막 주는 오늘까지)
         List<Aggregate> buckets = new ArrayList<>(6);
         List<SeriesPoint> series = new ArrayList<>(6);
 
@@ -176,6 +192,7 @@ public class DailyMetricService {
             series.add(new SeriesPoint(label, agg.visits, agg.newDomains));
         }
 
+        // 이번 주·전주 버킷 비교로 KPI 생성
         List<KpiItem> kpis = buildKpis("주간", "전주 대비", buckets.get(5), buckets.get(4));
 
         return new AdminStatsOverviewDto(
@@ -194,11 +211,13 @@ public class DailyMetricService {
             List<DistributionItem> zoneDistribution,
             List<DistributionItem> recordTypeDistribution
     ) {
+        // 5개월 전 1일부터 오늘까지 일별 지표 일괄 조회
         YearMonth currentMonth = YearMonth.from(today);
         YearMonth firstMonth = currentMonth.minusMonths(5);
         List<DailyMetric> metrics = dailyMetricRepository
                 .findByMetricDateBetweenOrderByMetricDateAsc(firstMonth.atDay(1), today);
 
+        // 6개 월간 버킷별 합산 (이번 달은 오늘까지)
         List<Aggregate> buckets = new ArrayList<>(6);
         List<SeriesPoint> series = new ArrayList<>(6);
 
@@ -211,6 +230,7 @@ public class DailyMetricService {
             series.add(new SeriesPoint(ym.format(MONTHLY_LABEL_FORMAT), agg.visits, agg.newDomains));
         }
 
+        // 이번 달·전월 버킷 비교로 KPI 생성
         List<KpiItem> kpis = buildKpis("월간", "전월 대비", buckets.get(5), buckets.get(4));
 
         return new AdminStatsOverviewDto(
@@ -229,11 +249,13 @@ public class DailyMetricService {
             List<DistributionItem> zoneDistribution,
             List<DistributionItem> recordTypeDistribution
     ) {
+        // 2년 전 1월 1일부터 오늘까지 일별 지표 일괄 조회
         int currentYear = today.getYear();
         int startYear = currentYear - 2;
         List<DailyMetric> metrics = dailyMetricRepository
                 .findByMetricDateBetweenOrderByMetricDateAsc(LocalDate.of(startYear, 1, 1), today);
 
+        // 3개 연도 버킷별 합산 (올해는 오늘까지)
         List<Aggregate> buckets = new ArrayList<>(3);
         List<SeriesPoint> series = new ArrayList<>(3);
 
@@ -245,6 +267,7 @@ public class DailyMetricService {
             series.add(new SeriesPoint(y + "년", agg.visits, agg.newDomains));
         }
 
+        // 올해·전년 버킷 비교로 KPI 생성
         List<KpiItem> kpis = buildKpis("연간", "전년 대비", buckets.get(2), buckets.get(1));
 
         return new AdminStatsOverviewDto(
@@ -290,6 +313,7 @@ public class DailyMetricService {
         return new Aggregate(visits, newUsers, newDomains, recordChanges, deletedOrExpired);
     }
 
+    // 현재·직전 기간 집계 비교로 5종 KPI 카드 구성
     private List<KpiItem> buildKpis(String prefix, String compareLabel, Aggregate curr, Aggregate prev) {
         return List.of(
                 new KpiItem(
@@ -356,6 +380,7 @@ public class DailyMetricService {
         return toDistributionItems(counts);
     }
 
+    // 건수 내림차순·이름 오름차순 정렬 후 반올림 비율(%) 계산
     private List<DistributionItem> toDistributionItems(Map<String, Long> counts) {
         long total = counts.values().stream().mapToLong(Long::longValue).sum();
         return counts.entrySet().stream()
@@ -372,6 +397,7 @@ public class DailyMetricService {
         return String.format(Locale.US, "%,d", value);
     }
 
+    // 증감률 문자열 생성 (이전 값이 0이면 건수 증감으로 대체)
     private String formatPercentDelta(long curr, long prev, String compareLabel) {
         if (prev == 0L) {
             if (curr == 0L) {

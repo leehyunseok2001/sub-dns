@@ -46,16 +46,21 @@ public class ExpirationDomainDateService {
         this.restClient = restClientBuilder.requestFactory(requestFactory).build();
     }
 
+    // 기동 시 도메인별 최대 만료일 캐시 초기화
     @PostConstruct
     private void init() {
         refreshMaxDomainDates(false);
     }
 
+    // 정기 도메인별 최대 만료일 목록 갱신
     @Scheduled(cron = "0 0 0 * * ?")
     private void scheduledRefresh() {
         refreshMaxDomainDates(false);
     }
 
+    /**
+     * 존별 허용 최대 만료일 조회 (미등록 존이면 예외 발생)
+     */
     public LocalDate getDomainExpiryDate(DomainZone zone) {
         LocalDate expiryDate = (zone == null) ? null : this.expiryDatesMap.get(zone);
         if (expiryDate == null) {
@@ -64,6 +69,10 @@ public class ExpirationDomainDateService {
         return expiryDate;
     }
 
+    /**
+     * 외부 스토리지(domains.json) 기준 도메인별 최대 만료일 캐시 갱신 (최대 3회 재시도)
+     * @param isSendEvent true면 다른 서버에도 갱신 이벤트 전파
+     */
     public void refreshMaxDomainDates(boolean isSendEvent) {
         if (isSendEvent) {
             stringRedisTemplate.convertAndSend(PubSubChannel.REFRESH.name(), Event.REFRESH_DOMAIN_MAX_DATES.name() + ":" + instanceIdProvider.getInstanceId());
@@ -85,6 +94,7 @@ public class ExpirationDomainDateService {
         }
     }
 
+    // storage.static-url의 domains.json 조회 후 존별 만료일 불변 맵으로 파싱
     private Map<DomainZone, LocalDate> getRefreshExpiryDatesMap() {
         String baseUrl = storageProperties.getStaticUrl();
         if (baseUrl.isEmpty()) {

@@ -20,6 +20,7 @@ public class InstanceIdProvider {
         this.instanceId = getLocalIpAddress() + "-" + UUID.randomUUID();
     }
 
+    // 인스턴스 식별용 로컬 IPv4 조회 (사설 IP 최우선 -> 공인 IP -> OS 호스트 -> unknown)
     private String getLocalIpAddress() {
         String publicIp = null;
 

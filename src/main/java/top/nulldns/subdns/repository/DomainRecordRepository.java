@@ -38,6 +38,9 @@ public interface DomainRecordRepository extends JpaRepository<DomainRecord, Long
 
     List<DomainRecord> findByUserDomainAndStatus(UserDomain userDomain, Status status);
 
+    /**
+     * 소유자·라벨·존·레코드 타입으로 단건 조회 (userDomain 페치 조인)
+     */
     @Query("SELECT d FROM DomainRecord d JOIN FETCH d.userDomain ud WHERE ud.user = :user AND ud.label = :label AND ud.zone = :zone AND d.recordType = :recordType")
     Optional<DomainRecord> findByUserAndLabelAndZoneAndRecordType(
             @Param("user") User user,
@@ -46,6 +49,9 @@ public interface DomainRecordRepository extends JpaRepository<DomainRecord, Long
             @Param("recordType") RecordType recordType
     );
 
+    /**
+     * 레코드 타입별 건수 집계 ([RecordType, count] 배열 목록)
+     */
     @Query("SELECT d.recordType, COUNT(d) FROM DomainRecord d GROUP BY d.recordType")
     List<Object[]> countByRecordType();
 }

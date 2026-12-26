@@ -24,7 +24,9 @@ public class AdminAuditLogService {
 
     private final AdminAuditLogRepository adminAuditLogRepository;
 
-    // 관리자 쓰기 작업 이력 저장 (저장 실패해도 본 작업은 그대로 진행)
+    /**
+     * 관리자 쓰기 작업 이력 저장 (저장 실패해도 본 작업은 그대로 진행)
+     */
     public void record(Long adminUserId, String adminLabel, String actionType, String target, String detail) {
         try {
             String safeLabel = resolveAdminLabel(adminUserId, adminLabel);
@@ -47,7 +49,10 @@ public class AdminAuditLogService {
         }
     }
 
-    // 최근 관리자 작업 이력 최신순 조회 (1~200건 제한)
+    /**
+     * 최근 관리자 작업 이력 최신순 조회 (1~200건 제한)
+     * @param limit 조회 건수 (0 이하면 기본 20건, 최대 200건)
+     */
     public List<AdminAuditLogDto> getRecentLogs(int limit) {
         int effectiveLimit = (limit <= 0) ? DEFAULT_LIMIT : Math.min(limit, MAX_LIMIT);
         return adminAuditLogRepository.findAllByOrderByCreatedAtDescIdDesc(PageRequest.of(0, effectiveLimit))
@@ -67,6 +72,7 @@ public class AdminAuditLogService {
         return "system";
     }
 
+    // 필수 문자열 trim 및 길이 제한 적용 (비면 fallback 사용)
     private String normalizeRequired(String value, String fallback, int maxLength) {
         if (value == null || value.isBlank()) {
             return fallback;
@@ -74,6 +80,7 @@ public class AdminAuditLogService {
         return truncate(value.trim(), maxLength);
     }
 
+    // 선택 문자열 trim 및 길이 제한 적용 (null이면 빈 문자열)
     private String normalizeOptional(String value, int maxLength) {
         if (value == null) {
             return "";

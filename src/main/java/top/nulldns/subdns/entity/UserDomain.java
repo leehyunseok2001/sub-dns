@@ -78,6 +78,9 @@ public class UserDomain extends BaseCreatedDateEntity {
         return FullDomain.of(this.label, this.zone);
     }
 
+    /**
+     * 도메인 연장 가능 여부 (만료 1개월 전 이후부터 가능, 만료일 없으면 false)
+     */
     public boolean isRenewable() {
         if (this.expiryDate == null) {
             return false;
@@ -86,6 +89,9 @@ public class UserDomain extends BaseCreatedDateEntity {
         return LocalDate.now().isAfter(oneMonthBeforeExpiry);
     }
 
+    /**
+     * 도메인 만료일 6개월 연장 (최대 만료일 상한 적용, 기존보다 단축 안함)
+     */
     public void renewDate(LocalDate maximumExpiryDate) {
         LocalDate plus6Month = this.expiryDate.plusMonths(6);
         LocalDate nextExpiry = plus6Month.isBefore(maximumExpiryDate) ? plus6Month : maximumExpiryDate;
@@ -102,10 +108,16 @@ public class UserDomain extends BaseCreatedDateEntity {
         this.expiryDate = expiryDate;
     }
 
+    /**
+     * 도메인 소유자 이전
+     */
     public void transferOwnership(User newOwner) {
         this.user = newOwner;
     }
 
+    /**
+     * 레코드 추가 및 양방향 연관관계 동기화 (중복 방지)
+     */
     public void addRecord(DomainRecord record) {
         if (!this.records.contains(record)) {
             this.records.add(record);
@@ -115,6 +127,9 @@ public class UserDomain extends BaseCreatedDateEntity {
         }
     }
 
+    /**
+     * 도메인 레코드 제거 (orphanRemoval 대상)
+     */
     public void removeRecord(DomainRecord record) {
         this.records.remove(record);
     }

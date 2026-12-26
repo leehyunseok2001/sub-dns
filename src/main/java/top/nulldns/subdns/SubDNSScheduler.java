@@ -33,6 +33,9 @@ public class SubDNSScheduler {
     private static final String STATUS_IDX = "scheduler:statusIdx";
     private static final int EXPIRY_BATCH_SIZE = 50;
 
+    /**
+     * 매일 00:05 만료 서브도메인 일괄 삭제 스케줄러 (분산 락으로 다중 서버 중복 실행 방지)
+     */
     @Scheduled(cron = "0 5 0 * * *")
     public void deleteExpiryDomain() {
         log.info("Processing expired domain delete");
@@ -54,6 +57,9 @@ public class SubDNSScheduler {
         }
     }
 
+    /**
+     * 30초마다 PENDING 레코드·도메인을 상태별로 순환 동기화 (ADD → UPDATE → DELETE)
+     */
     @Scheduled(cron = "*/30 * * * * *")
     public void pendingDomain() {
         String lockKey = LOCK_KEY_PREFIX + "pending";
@@ -66,7 +72,7 @@ public class SubDNSScheduler {
 
         int idx = 0;
         try {
-            // 매 회차마다 다음 PENDING 작업 진행 (인덱스 조회/검증을 try 내부로 이동해 락 누수 차단)
+            // 매 회차마다 다음 PENDING 작업 진행
             statusRegistryService.newOrKeepStatus(STATUS_IDX, "0");
             String value = statusRegistryService.getStatus(STATUS_IDX);
 
@@ -83,18 +89,20 @@ public class SubDNSScheduler {
 
             Status status = STATUSES[idx];
 
+            // 이번 회차 대상 상태의 PENDING 레코드 PDNS 반영
             List<DomainRecord> targetRecords = domainRecordService.getRecordsByStatus(status);
             if (!targetRecords.isEmpty()) {
                 pdnsService.modifyPendingRecords(targetRecords, status);
             }
 
+            // 레코드 처리 후 고아 ADD_PENDING·잔여 DELETE_PENDING 도메인 정리
             if (status == Status.ADD_PENDING) {
                 cleanupOrphanAddPendingDomains();
             } else if (status == Status.DELETE_PENDING) {
                 cleanupDeletePendingDomains();
             }
         } finally {
-            // 비숫자 값에서도 안전하게 다음 인덱스로 덮어쓰고, 갱신 예외를 격리해 unlock을 항상 보장
+            // 다음 PENDING 인덱스로 넘기고 락 해제 (갱신 실패해도 unlock 보장)
             try {
                 int nextIdx = (idx + 1) % STATUSES.length;
                 statusRegistryService.setStatus(STATUS_IDX, String.valueOf(nextIdx));
@@ -106,6 +114,7 @@ public class SubDNSScheduler {
         }
     }
 
+    // 만료 도메인을 ID 커서 기준으로 배치 조회해 락 획득분만 PDNS·DB 삭제
     private void runDeleteExpiryDomain() {
         log.info("만료된 서브도메인 삭제 시작");
 
@@ -114,6 +123,7 @@ public class SubDNSScheduler {
         long lastId = 0L;
 
         while (true) {
+            // 커서(lastId) 이후 만료 도메인 배치 조회
             List<UserDomain> deleteDomains = userDomainService.getExpiredDomains(localDate, lastId, EXPIRY_BATCH_SIZE);
             if (deleteDomains.isEmpty()) {
                 break;
@@ -125,13 +135,14 @@ public class SubDNSScheduler {
             }
             lastId = batchLastId;
 
+            // 배치 내 도메인별 락 획득 후 처리 가능한 것만 삭제
             List<UserDomain> processable = new ArrayList<>();
             Map<String, String> locks = new LinkedHashMap<>();
             try {
                 acquireDomainLocks(deleteDomains, processable, locks);
 
                 if (processable.isEmpty()) {
-                    continue; // 현재 소배치만 잠겨 있으므로 다음 커서(lastId 이후) 배치를 계속 처리
+                    continue; // 잠긴 배치는 건너뛰고 다음 배치 진행
                 }
 
                 List<UserDomain> successList = pdnsService.deleteUserDomains(processable);
@@ -144,12 +155,14 @@ public class SubDNSScheduler {
         log.info("만료된 서브도메인 삭제 완료: {}개", deleted);
     }
 
+    // 레코드 없이 남아있는 고아 ADD_PENDING 도메인 정리
     private void cleanupOrphanAddPendingDomains() {
         List<UserDomain> addPendingDomains = userDomainService.getDomainsByStatus(Status.ADD_PENDING);
         if (addPendingDomains.isEmpty()) {
             return;
         }
 
+        // 도메인별 락 획득 후 최신 DB 상태 재확인해 고아 도메인만 삭제
         List<UserDomain> processable = new ArrayList<>();
         Map<String, String> locks = new LinkedHashMap<>();
         try {
@@ -173,6 +186,7 @@ public class SubDNSScheduler {
         }
     }
 
+    // DELETE_PENDING 상태 도메인 락 획득 후 PDNS·DB 삭제 재시도
     private void cleanupDeletePendingDomains() {
         List<UserDomain> deletePendingDomains = userDomainService.getDomainsByStatus(Status.DELETE_PENDING);
         if (deletePendingDomains.isEmpty()) {
@@ -194,6 +208,7 @@ public class SubDNSScheduler {
         }
     }
 
+    // 도메인별 분산 락 획득 (이미 잠긴 도메인은 스킵하고 성공분만 processable·locks에 담음)
     private void acquireDomainLocks(List<UserDomain> domains, List<UserDomain> processable, Map<String, String> locks) {
         for (UserDomain domain : domains) {
             String lockKey = LockService.domainLockKey(domain.toFullDomain());
@@ -211,6 +226,7 @@ public class SubDNSScheduler {
         }
     }
 
+    // 획득한 도메인 락 일괄 해제 (개별 실패해도 나머지 락은 계속 해제)
     private void releaseDomainLocks(Map<String, String> locks) {
         for (Map.Entry<String, String> entry : locks.entrySet()) {
             try {

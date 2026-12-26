@@ -19,16 +19,23 @@ public class AuthService {
     private final CheckAdminService checkAdminService;
     private final LockService lockService;
 
-    // 신규 회원 가입 처리 위임
+    /**
+     * 신규 회원 가입 처리 위임
+     */
     public User signup(String provider, String providerId) {
         return userService.signup(provider, providerId);
     }
 
+    /**
+     * 회원 탈퇴 및 보유 도메인·레코드·관리자 권한 일괄 삭제 (실패 시 사용자 상태 원복)
+     */
     public void deleteUserAndData(Long userId) {
+        // 탈퇴 중 동시 요청 막으려고 유저 단위 락 잡음
         String userLockKey = USER_LOCK_KEY_PREFIX + userId;
         String userLockValue = lockService.lock(userLockKey);
 
         try {
+            // DELETE_PENDING 전환 후 보유 도메인·관리자 권한·계정 순차 삭제
             User user = userService.getUserById(userId);
             userService.deletePending(user);
 
@@ -47,6 +54,7 @@ public class AuthService {
                 throw e;
             }
 
+            // 관리자 계정이었다면 다른 서버에도 관리자 캐시 갱신 전파
             if (wasAdmin) {
                 try {
                     checkAdminService.refreshAdmins(true);
