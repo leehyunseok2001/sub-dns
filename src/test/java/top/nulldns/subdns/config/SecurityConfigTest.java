@@ -5,20 +5,32 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.autoconfigure.web.servlet.DispatcherServletPath;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
+import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockFilterChain;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.mock.web.MockServletContext;
+import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.context.support.AnnotationConfigWebApplicationContext;
+import org.springframework.web.servlet.config.annotation.EnableWebMvc;
 import top.nulldns.subdns.controller.test.TestController;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 class SecurityConfigTest {
@@ -76,5 +88,49 @@ class SecurityConfigTest {
 
         mockMvc.perform(get("/test/execute"))
                 .andExpect(status().isMethodNotAllowed());
+    }
+
+    @Test
+    @DisplayName("비로그인 상태에서 보호·미허용 경로 접근 시 RequestCache가 새 HttpSession을 생성하지 않는다")
+    void anonymousProtectedPathRequest_DoesNotCreateSession() throws Exception {
+        try (AnnotationConfigWebApplicationContext context = new AnnotationConfigWebApplicationContext()) {
+            context.setServletContext(new MockServletContext());
+            context.register(MinimalSecurityTestConfig.class, SecurityConfig.class);
+            context.refresh();
+
+            MockMvc mockMvc = MockMvcBuilders.webAppContextSetup(context)
+                    .apply(springSecurity())
+                    .build();
+
+            MvcResult htmlResult = mockMvc.perform(get("/wp-login.php").accept(MediaType.TEXT_HTML))
+                    .andExpect(status().is3xxRedirection())
+                    .andExpect(redirectedUrl("/login"))
+                    .andReturn();
+            assertThat(htmlResult.getRequest().getSession(false)).isNull();
+
+            MvcResult apiResult = mockMvc.perform(get("/api/my-domains").accept(MediaType.APPLICATION_JSON))
+                    .andExpect(status().isUnauthorized())
+                    .andReturn();
+            assertThat(apiResult.getRequest().getSession(false)).isNull();
+        }
+    }
+
+    @Configuration
+    @EnableWebMvc
+    static class MinimalSecurityTestConfig {
+        @Bean
+        StorageProperties storageProperties() {
+            return new StorageProperties();
+        }
+
+        @Bean
+        ClientRegistrationRepository clientRegistrationRepository() {
+            return mock(ClientRegistrationRepository.class);
+        }
+
+        @Bean
+        DispatcherServletPath dispatcherServletPath() {
+            return () -> "/";
+        }
     }
 }

@@ -1,5 +1,6 @@
 package top.nulldns.subdns.config;
 
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.info.BuildProperties;
@@ -42,23 +43,29 @@ public class GlobalConfig {
      * 세션 로그인 여부 확인
      */
     @ModelAttribute("isLoggedIn")
-    public boolean isLoggedIn(HttpSession session) {
-        return session.getAttribute("userId") != null;
+    public boolean isLoggedIn(HttpServletRequest request) {
+        HttpSession session = request.getSession(false);
+        return session != null && session.getAttribute("userId") != null;
     }
 
     /**
      * 세션 로그인 사용자 ID (미로그인 시 null)
      */
     @ModelAttribute("userId")
-    public String userId(HttpSession session) {
-        return (String) session.getAttribute("id");
+    public String userId(HttpServletRequest request) {
+        HttpSession session = request.getSession(false);
+        return session != null ? (String) session.getAttribute("id") : null;
     }
 
     /**
      * 세션 사용자의 관리자 여부 확인
      */
     @ModelAttribute("isAdmin")
-    public boolean isAdmin(HttpSession session) {
+    public boolean isAdmin(HttpServletRequest request) {
+        HttpSession session = request.getSession(false);
+        if (session == null) {
+            return false;
+        }
         Long userId = (Long) session.getAttribute("userId");
         if (userId == null) {
             return false;

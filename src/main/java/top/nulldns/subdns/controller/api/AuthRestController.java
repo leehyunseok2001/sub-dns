@@ -1,5 +1,6 @@
 package top.nulldns.subdns.controller.api;
 
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
 import lombok.AllArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -26,7 +27,11 @@ public class AuthRestController {
      * 현재 로그인 사용자 ID 조회 (미로그인 시 401 반환)
      */
     @GetMapping("/me")
-    public ResponseEntity<IdDto> me(HttpSession session) {
+    public ResponseEntity<IdDto> me(HttpServletRequest request) {
+        HttpSession session = request.getSession(false);
+        if (session == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
         Long userId = (Long) session.getAttribute("userId");
         String id = (String) session.getAttribute("id");
 

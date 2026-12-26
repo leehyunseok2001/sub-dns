@@ -1,5 +1,6 @@
 package top.nulldns.subdns.controller.api;
 
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -235,7 +236,8 @@ public class PDNSRestController {
      * 서브도메인 라벨의 허용 존별 등록 가능 여부 조회
      */
     @GetMapping("/available-domains/{subDomain}")
-    public ResponseEntity<PDNSDto.CanAddSubDomainZones> availableDomains(@PathVariable String subDomain, HttpSession session) {
+    public ResponseEntity<PDNSDto.CanAddSubDomainZones> availableDomains(
+            @PathVariable String subDomain, HttpServletRequest request) {
         DomainLabel label = null;
         String displaySubDomain;
         try {
@@ -245,7 +247,9 @@ public class PDNSRestController {
             displaySubDomain = subDomain.trim().toLowerCase(Locale.ROOT);
         }
 
-        boolean isAdmin = checkAdminService.isAdmin((Long) session.getAttribute("userId"));
+        HttpSession session = request.getSession(false);
+        Long userId = (session != null) ? (Long) session.getAttribute("userId") : null;
+        boolean isAdmin = checkAdminService.isAdmin(userId);
         boolean isAllowDomain = label != null
                 && (isAdmin || PDNSRecordValidator.isValidLabel(label));
 

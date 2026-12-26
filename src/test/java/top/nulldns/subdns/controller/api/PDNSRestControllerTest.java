@@ -13,6 +13,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.server.ResponseStatusException;
 import top.nulldns.subdns.common.vo.DomainZone;
@@ -35,6 +36,7 @@ import java.util.List;
 import java.util.NoSuchElementException;
 import java.util.Set;
 
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -327,6 +329,23 @@ class PDNSRestControllerTest {
                 .andExpect(jsonPath("$.subDomain").value("mycoolservice"))
                 .andExpect(jsonPath("$.zones[0].name").value("nulldns.top"))
                 .andExpect(jsonPath("$.zones[0].canAdd").value(true));
+    }
+
+    @Test
+    @DisplayName("availableDomains: 비로그인 요청 시 새 HttpSession을 생성하지 않고 가능 여부를 반환한다")
+    void availableDomains_AnonymousRequest_ReturnsCapabilityWithoutCreatingSession() throws Exception {
+        given(checkAdminService.isAdmin(null)).willReturn(false);
+        given(pdnsService.getCachedZones()).willReturn(Set.of(DomainZone.of("nulldns.top")));
+        given(userDomainService.canAddSubDomain(FullDomain.of("mycoolservice", "nulldns.top"))).willReturn(true);
+
+        MvcResult result = mockMvc.perform(get("/api/available-domains/mycoolservice"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.subDomain").value("mycoolservice"))
+                .andExpect(jsonPath("$.zones[0].name").value("nulldns.top"))
+                .andExpect(jsonPath("$.zones[0].canAdd").value(true))
+                .andReturn();
+
+        assertNull(result.getRequest().getSession(false));
     }
 
     @Test
