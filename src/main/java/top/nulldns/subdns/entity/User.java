@@ -1,4 +1,4 @@
-package top.nulldns.subdns.dao;
+package top.nulldns.subdns.entity;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -14,43 +14,63 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
-import top.nulldns.subdns.config.finalconfig.Status;
+import top.nulldns.subdns.config.finalconfig.UserStatus;
+import top.nulldns.subdns.entity.base.BaseTimeEntity;
 
 @Entity
 @Getter
-@Builder
+@Builder(toBuilder = true)
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 @AllArgsConstructor
 @Table(
-        name = "members",
+        name = "users",
         uniqueConstraints = {
             @UniqueConstraint(
-                    name = "uk_provider_provider_id",
+                    name = "uk_users_provider_provider_id",
                     columnNames = {"provider", "provider_id"}
             )
-        })
-public class Member {
+        }
+)
+public class User extends BaseTimeEntity {
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
     @Column(nullable = false, length = 50)
-    private String provider; // "GITHUB"
+    private String provider;
 
     @Column(name = "provider_id", nullable = false)
-    private String providerId; // "12345678"
+    private String providerId;
 
     @Builder.Default
-    private int maxRecords = 10;
-
-    @Builder.Default
-    private boolean banned = false;
+    @Column(name = "max_domains", nullable = false)
+    private int maxDomains = 10;
 
     @Builder.Default
     @Enumerated(EnumType.STRING)
-    private Status status = Status.ACTIVE;
+    @Column(nullable = false, length = 20)
+    private UserStatus status = UserStatus.ACTIVE;
 
+    /**
+     * 탈퇴 대기(DELETE_PENDING) 상태로 전환
+     */
     public void setDeletePending() {
-        this.status = Status.DELETE_PENDING;
+        this.status = UserStatus.DELETE_PENDING;
+    }
+
+    /**
+     * 계정 정지(BANNED) 상태 여부
+     */
+    public boolean isBanned() {
+        return this.status == UserStatus.BANNED;
+    }
+
+    public void updateStatus(UserStatus status) {
+        this.status = status;
+    }
+
+    public void updateMaxDomains(int maxDomains) {
+        this.maxDomains = maxDomains;
     }
 }

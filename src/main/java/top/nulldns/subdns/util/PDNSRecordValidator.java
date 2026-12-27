@@ -2,25 +2,21 @@ package top.nulldns.subdns.util;
 
 import java.net.Inet6Address;
 import java.net.InetAddress;
+import java.nio.charset.StandardCharsets;
 import java.util.Set;
 import java.util.regex.Pattern;
+import top.nulldns.subdns.common.vo.DomainLabel;
+import top.nulldns.subdns.common.vo.RecordType;
 
 public class PDNSRecordValidator {
 
     private static final Pattern IPV4_PATTERN = Pattern.compile(
             "^(([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\\.){3}([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])$");
-    private static final Pattern DOMAIN_PATTERN = Pattern.compile(  // CNAME용
-            "^(?!-)(?!.*--)[A-Za-z0-9-]{1,63}(?<!-)(\\.[A-Za-z0-9-]{1,63})*\\.?$"
+    private static final Pattern DOMAIN_PATTERN = Pattern.compile(  // CNAME용 (최소 2라벨, 각 라벨 하이픈 시작/끝 금지)
+            "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$"
     );
     private static final Pattern LABEL_PATTERN = Pattern.compile(
-            "^(?!-)(?!.*--)[A-Za-z0-9-]{4,63}(?<!-)$"
-    );
-    private static final Pattern LABEL_PATTERN_ADMIN = Pattern.compile(
-            "^[A-Za-z0-9_-]{1,63}$"
-    );
-    private static final Set<String> VALID_TYPES = Set.of(
-            "A", "AAAA", "CNAME", "TXT"
-            //"MX, "NS", "SOA", "PTR", "SRV", "CAA"
+            "^(?!-)(?!.*--)[a-z0-9-]{4,63}(?<!-)$"
     );
     private static final Set<String> EXACT_BLOCK_WORDS = Set.of(
             // 기본 서비스
@@ -61,84 +57,119 @@ public class PDNSRecordValidator {
             "mailgun.org", "firebaseapp.com", "supabase.co", "atlassian.net"
     );
 
-    public static boolean isValidType(String type) {
-        if (type == null || type.isEmpty()) {
+    /**
+     * 서브도메인 라벨 유효성 검증 (예약어·금지어·4~63자 형식 체크)
+     */
+    public static boolean isValidLabel(DomainLabel label) {
+        String value = label.value();
+        if (EXACT_BLOCK_WORDS.contains(value)) {
             return false;
         }
-        type = type.toUpperCase();
-
-        return VALID_TYPES.contains(type);
-    }
-
-    public static boolean isValidLabelAdmin(String label) {
-        if (label == null || label.isEmpty()) return false;
-
-        return LABEL_PATTERN_ADMIN.matcher(label).matches();
-    }
-
-    public static boolean isValidLabel(String label) {
-        if (label == null || label.isEmpty()) return false;
-
-        if (EXACT_BLOCK_WORDS.contains(label)) return false;
         for (String banWord : CONTAINS_BLOCK_WORDS) {
-            if (label.contains(banWord)) return false;
-        }
-
-        return LABEL_PATTERN.matcher(label).matches();
-    }
-
-
-    public static boolean validate(String type, String content, boolean isAdmin) {
-        if (type == null) return false;
-        type = type.toUpperCase();
-
-        if (!isValidType(type)) return false;
-
-        switch (type) {
-            case "A":
-                return isIPv4(content);
-            case "AAAA":
-                return isIPv6(content);
-            case "CNAME":
-                if (isAdmin) {
-                    return true;
-                }
-                return isValidDomainName(content);
-            case "TXT":
-                return isValidTxt(content);
-            default:
+            if (value.contains(banWord)) {
                 return false;
+            }
         }
+        return LABEL_PATTERN.matcher(value).matches();
     }
 
+
+    /**
+     * 레코드 타입별 값 유효성 검증
+     * @param isAdmin true면 CNAME 대상 검증 생략
+     */
+    public static boolean validate(RecordType type, String content, boolean isAdmin) {
+        return switch (type) {
+            case A -> isIPv4(content);
+            case AAAA -> isIPv6(content);
+            case CNAME -> isAdmin || isValidDomainName(content);
+            case TXT -> isValidTxt(content);
+        };
+    }
+
+    /**
+     * IPv4 주소 형식 검증
+     */
     public static boolean isIPv4(String ip) {
         return IPV4_PATTERN.matcher(ip).matches();
     }
 
+    /**
+     * IPv6 주소 형식 검증 (대괄호·스코프 ID·공백 불가)
+     */
     public static boolean isIPv6(String ip) {
+        if (!ip.contains(":") || ip.contains("[") || ip.contains("]") || ip.contains("%")) {
+            return false;
+        }
+        if (ip.chars().anyMatch(Character::isWhitespace)) {
+            return false;
+        }
         try {
-            if (!ip.contains(":")) return false;
-
             return InetAddress.getByName(ip) instanceof Inet6Address;
         } catch (Exception e) {
             return false;
         }
     }
 
+    /**
+     * CNAME 대상 도메인 형식 및 차단 호스트 여부 검증
+     */
     public static boolean isValidDomainName(String content) {
-        if (content == null || content.length() > 253) return false;
-
-        String lowerContent = content.toLowerCase();
-
-        for (String domain : BLOCKED_CNAME_TARGETS) {
-            if (lowerContent.contains(domain)) return false;
+        String normalized = content.endsWith(".") ? content.substring(0, content.length() - 1) : content;
+        if (normalized.isEmpty() || normalized.length() > 253) {
+            return false;
         }
 
-        return DOMAIN_PATTERN.matcher(content).matches();
+        if (!DOMAIN_PATTERN.matcher(normalized).matches()) {
+            return false;
+        }
+
+        String lowerContent = normalized.toLowerCase();
+        for (String blocked : BLOCKED_CNAME_TARGETS) {
+            if (lowerContent.equals(blocked) || lowerContent.endsWith("." + blocked)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
+    /**
+     * TXT 레코드 값 검증 (제어문자 차단, 포맷 후 255바이트 이내)
+     */
     public static boolean isValidTxt(String txt) {
-        return txt.length() <= 255;
+        String raw = stripOuterQuotes(txt);
+        if (raw.isEmpty()) {
+            return false;
+        }
+
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (c < 0x20 || c == 0x7F) {
+                return false;
+            }
+        }
+
+        // 저장·전송 시 감싸지는 따옴표와 이스케이프까지 포함한 길이가 VARCHAR(255) 및 DNS 255B 제한 이내인지 검증
+        String formatted = "\"" + escapeTxt(raw) + "\"";
+        return formatted.length() <= 255 && formatted.getBytes(StandardCharsets.UTF_8).length <= 255;
+    }
+
+    private static String escapeTxt(String raw) {
+        return raw.replace("\\", "\\\\").replace("\"", "\\\"");
+    }
+
+    // 외곽에 중첩된 큰따옴표(")나 작은따옴표(')를 원문만 남을 때까지 제거
+    private static String stripOuterQuotes(String value) {
+        String trimmed = value;
+        while ((trimmed.startsWith("\"") && trimmed.endsWith("\"")) ||
+               (trimmed.startsWith("'") && trimmed.endsWith("'"))) {
+            if (trimmed.length() < 2) {
+                break;
+            }
+            trimmed = trimmed.substring(1, trimmed.length() - 1).trim();
+        }
+        return trimmed;
     }
 
     /**
@@ -147,36 +178,15 @@ public class PDNSRecordValidator {
      * @param content 레코드 값
      * @return String 포맷팅된 레코드 값
      */
-    public static String formatContentByType(String type, String content) {
-        if (content == null || content.isBlank() || type == null) {
-            return content;
-        }
-
-        type = type.toUpperCase().trim();
-
-        if (type.equals("TXT")) {
-            content = content.trim();
-
-            // 외곽에 중첩된 큰따옴표(")나 작은따옴표(')를 알맹이만 남을 때까지 반복해서 제거
-            while ((content.startsWith("\"") && content.endsWith("\"")) ||
-                   (content.startsWith("'") && content.endsWith("'"))) {
-                if (content.length() < 2) break;
-                content = content.substring(1, content.length() - 1).trim();
+    public static String formatContentByType(RecordType type, String content) {
+        return switch (type) {
+            case TXT -> {
+                String raw = stripOuterQuotes(content);
+                yield "\"" + escapeTxt(raw) + "\"";
             }
-
-            // 내용물 내부에 포함된 큰따옴표는 이스케이프(\") 처리 (이미 이스케이프된 \" 제외)
-            String escaped = content.replaceAll("(?<!\\\\)\"", "\\\\\"");
-
-            return "\"" + escaped + "\"";
-
-        } else if (type.equals("CNAME")) {
-            content = content.trim();
-            if (!content.endsWith(".")) {
-                content = content + ".";
-            }
-        }
-
-        return content;
+            case CNAME -> content.endsWith(".") ? content : content + ".";
+            case A, AAAA -> content;
+        };
     }
 
 }

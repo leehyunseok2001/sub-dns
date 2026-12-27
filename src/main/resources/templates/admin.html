@@ -3,96 +3,654 @@
 <head th:replace="~{fragments/layout :: head('관리자 대시보드', false)}">
     <meta charset="UTF-8">
     <title>관리자 대시보드</title>
-    <link rel="stylesheet" href="../static/ObS/css/style.css" th:href="|${staticUrl}css/style.css|">
+    <link rel="stylesheet" href="../static/ObS/css/style.css" th:href="|${staticUrl}css/style.css?v=${appVersion}|">
     <!-- admin.css 링크는 서버 렌더링 시 보존되도록 body로 이동합니다 -->
 </head>
 <body>
-    <link rel="stylesheet" href="../static/ObS/css/admin.css" th:href="|${staticUrl}css/admin.css|">
+    <link rel="stylesheet" href="../static/ObS/css/admin.css" th:href="|${staticUrl}css/admin.css?v=${appVersion}|">
     <header th:replace="~{fragments/layout :: header}"></header>
 
     <main id="content" class="admin-content">
         <h2>관리자 대시보드</h2>
-        
-        <!-- Stats Section -->
+
+        <!-- 상단 요약 지표 -->
         <div class="admin-section stats-grid" id="statsArea">
             <div class="stat-card">
                 <span class="stat-label">총 사용자</span>
                 <span class="stat-value" id="totalUsers">-</span>
+                <span class="admin-stat-sub" id="todayNewUsers">오늘 신규 -</span>
             </div>
             <div class="stat-card">
                 <span class="stat-label">정지 사용자</span>
                 <span class="stat-value" id="bannedUsers">-</span>
+                <span class="admin-stat-sub" id="deletePendingUsers">탈퇴대기 -</span>
             </div>
             <div class="stat-card">
                 <span class="stat-label">총 도메인</span>
                 <span class="stat-value" id="totalDomains">-</span>
+                <span class="admin-stat-sub" id="expiringSoonDomains">30일 내 만료 임박 -</span>
             </div>
             <div class="stat-card">
                 <span class="stat-label">관리 존(Zone)</span>
                 <span class="stat-value" id="totalZones">-</span>
+                <span class="admin-stat-sub" id="totalZonesSub">PowerDNS 연동 존</span>
             </div>
         </div>
 
-        <!-- Navigation Tabs -->
-        <div class="admin-tabs">
-            <button class="tab-btn active" onclick="showTab('users')">사용자 관리</button>
-            <button class="tab-btn" onclick="showTab('domains')">도메인 관리</button>
-            <button class="tab-btn" onclick="showTab('zones')">존 관리</button>
+        <!-- 네비게이션 탭 (현황 | 서비스 자원 | 운영·인프라) -->
+        <div class="admin-tabs" id="adminTabs">
+            <button type="button" class="tab-btn active" data-tab="stats">통계 · 현황</button>
+            <span class="admin-tab-divider" aria-hidden="true"></span>
+            <button type="button" class="tab-btn" data-tab="users">사용자 관리</button>
+            <button type="button" class="tab-btn" data-tab="domains">도메인 관리</button>
+            <button type="button" class="tab-btn" data-tab="zones">존 관리</button>
+            <span class="admin-tab-divider" aria-hidden="true"></span>
+            <button type="button" class="tab-btn" data-tab="sync">정합성 점검</button>
+            <button type="button" class="tab-btn" data-tab="system">시스템 관리</button>
+            <button type="button" class="tab-btn" data-tab="redis">Redis 관리</button>
+            <button type="button" class="tab-btn" data-tab="test">통합 테스트</button>
         </div>
 
-        <!-- User Management -->
-        <div id="usersTab" class="tab-content">
-            <div class="search-box">
-                <input type="text" id="userSearchInput" placeholder="사용자 ID 검색...">
-                <button onclick="searchUsers()">검색</button>
+        <!-- 탭 1: 통계 · 현황 -->
+        <div id="statsTab" class="tab-content">
+            <div class="admin-period-bar">
+                <strong class="admin-section-heading">서비스 지표 추이</strong>
+                <div class="admin-period-btns" id="statsPeriodBtns">
+                    <button type="button" class="active" data-period="daily">일일</button>
+                    <button type="button" data-period="weekly">주간</button>
+                    <button type="button" data-period="monthly">월간</button>
+                    <button type="button" data-period="yearly">연간</button>
+                </div>
             </div>
-            <div id="userList" class="list"></div>
+
+            <div class="admin-kpi-grid" id="statsKpiGrid"></div>
+
+            <div class="admin-chart-box">
+                <div class="admin-chart-header">
+                    <span class="admin-chart-title" id="statsChartTitle">서비스 추이</span>
+                    <div class="admin-chart-legend">
+                        <span><i class="admin-legend-dot admin-legend-dot-visits"></i>접속자 수</span>
+                        <span><i class="admin-legend-dot admin-legend-dot-domains"></i>신규 도메인 등록</span>
+                    </div>
+                </div>
+                <div class="admin-bars-wrap" id="statsBars"></div>
+            </div>
+
+            <div class="admin-two-col">
+                <div class="admin-chart-box">
+                    <div class="admin-chart-header">
+                        <span class="admin-chart-title">존(Zone)별 등록 분포</span>
+                    </div>
+                    <div id="statsZoneDist"></div>
+                </div>
+
+                <div class="admin-chart-box">
+                    <div class="admin-chart-header">
+                        <span class="admin-chart-title">레코드 타입별 분포</span>
+                    </div>
+                    <div id="statsRecordTypeDist"></div>
+                </div>
+            </div>
+
+            <div class="admin-chart-box">
+                <div class="admin-chart-header">
+                    <span class="admin-chart-title">최근 관리자 작업 이력</span>
+                </div>
+                <div class="admin-table-scroll">
+                    <table class="admin-audit-table">
+                        <thead>
+                            <tr>
+                                <th>시각</th>
+                                <th>관리자</th>
+                                <th>작업 유형</th>
+                                <th>대상</th>
+                                <th>변경 내용</th>
+                            </tr>
+                        </thead>
+                        <tbody id="auditLogBody"></tbody>
+                    </table>
+                </div>
+            </div>
         </div>
 
-        <!-- Domain Management -->
+        <!-- 탭 2: 사용자 관리 -->
+        <div id="usersTab" class="tab-content hidden">
+            <div class="admin-filter-panel">
+                <div class="admin-filter-row">
+                    <input type="text" id="userQuery" placeholder="사용자 ID 또는 소셜 식별자 검색...">
+                    <select id="userStatusFilter">
+                        <option value="ALL">상태: 전체</option>
+                        <option value="ACTIVE">정상 (ACTIVE)</option>
+                        <option value="BANNED">정지 (BANNED)</option>
+                        <option value="DELETE_PENDING">탈퇴대기 (DELETE_PENDING)</option>
+                    </select>
+                    <select id="userProviderFilter">
+                        <option value="ALL">소셜: 전체</option>
+                        <option value="github">GitHub</option>
+                        <option value="google">Google</option>
+                    </select>
+                    <select id="userRoleFilter">
+                        <option value="ALL">권한: 전체</option>
+                        <option value="ADMIN">관리자</option>
+                        <option value="USER">일반 유저</option>
+                    </select>
+                </div>
+                <div class="admin-filter-row">
+                    <select id="userSort">
+                        <option value="createdAt,desc">정렬: 가입일 최신순</option>
+                        <option value="createdAt,asc">정렬: 가입일 오래된순</option>
+                        <option value="domainCount,desc">정렬: 보유 도메인 많은순</option>
+                        <option value="domainCount,asc">정렬: 보유 도메인 적은순</option>
+                        <option value="maxDomains,desc">정렬: 도메인 한도 높은순</option>
+                        <option value="id,asc">정렬: 내부 ID 오름차순</option>
+                    </select>
+                    <select id="userPageSize">
+                        <option value="5">5명씩 보기</option>
+                        <option value="10" selected>10명씩 보기</option>
+                        <option value="20">20명씩 보기</option>
+                        <option value="50">50명씩 보기</option>
+                    </select>
+                    <button type="button" class="admin-btn admin-btn-primary" id="userSearchBtn">검색</button>
+                    <button type="button" class="admin-btn" id="userResetBtn">필터 초기화</button>
+                </div>
+            </div>
+
+            <div class="admin-list-meta">
+                <span id="userResultSummary">검색 결과: -</span>
+            </div>
+
+            <div id="userList"></div>
+            <div class="admin-pagination" id="userPagination"></div>
+        </div>
+
+        <!-- 탭 3: 도메인 관리 -->
         <div id="domainsTab" class="tab-content hidden">
-            <div class="search-box admin-search-box">
-                <input type="text" id="domainSearchInput" class="admin-search-input" placeholder="도메인 검색...">
-                <select id="domainSortSelect" onchange="searchDomains(0)">
-                    <option value="expiryDate,asc">만료일 오름차순</option>
-                    <option value="expiryDate,desc">만료일 내림차순</option>
-                    <option value="fullDomain,asc">도메인 오름차순</option>
-                </select>
-                <button onclick="searchDomains(0)">검색</button>
+            <!-- 소유자 필터 컨텍스트 바 -->
+            <div id="domainOwnerChip" class="admin-active-chip-bar hidden">
+                <div id="domainOwnerChipText" class="admin-chip-text"></div>
+                <div class="admin-actions" id="domainOwnerChipActions"></div>
             </div>
-            <div id="domainList" class="list"></div>
-            <div id="domainPagination" class="pagination"></div>
+
+            <!-- 빠른 상태 탭 -->
+            <div class="admin-quick-tabs" id="domainQuickTabs">
+                <button type="button" class="admin-quick-tab active" data-quick="ALL">전체<span class="admin-cnt" id="cntAll">0</span></button>
+                <button type="button" class="admin-quick-tab" data-quick="ACTIVE">정상<span class="admin-cnt" id="cntActive">0</span></button>
+                <button type="button" class="admin-quick-tab" data-quick="SOON30">만료 임박 (30일)<span class="admin-cnt" id="cntSoon">0</span></button>
+                <button type="button" class="admin-quick-tab" data-quick="PENDING">동기화 대기<span class="admin-cnt" id="cntPending">0</span></button>
+                <button type="button" class="admin-quick-tab" data-quick="EXPIRED">만료됨<span class="admin-cnt" id="cntExpired">0</span></button>
+            </div>
+
+            <!-- 한 줄 슬림 툴바 -->
+            <div class="admin-toolbar">
+                <input type="text" id="domainQuery" placeholder="도메인명, 레코드 값, 소유자 검색...">
+                <select id="domainZoneFilter">
+                    <option value="ALL">모든 존</option>
+                </select>
+                <select id="domainTypeFilter">
+                    <option value="ALL">모든 타입</option>
+                    <option value="A">A</option>
+                    <option value="AAAA">AAAA</option>
+                    <option value="CNAME">CNAME</option>
+                    <option value="TXT">TXT</option>
+                </select>
+                <select id="domainSort">
+                    <option value="expiryDate,asc">만료일 임박순</option>
+                    <option value="expiryDate,desc">만료일 여유순</option>
+                    <option value="createdAt,desc">등록일 최신순</option>
+                    <option value="createdAt,asc">등록일 오래된순</option>
+                    <option value="fullDomain,asc">도메인명 A→Z</option>
+                    <option value="fullDomain,desc">도메인명 Z→A</option>
+                </select>
+                <select id="domainPageSize">
+                    <option value="8" selected>8건</option>
+                    <option value="15">15건</option>
+                    <option value="30">30건</option>
+                    <option value="50">50건</option>
+                </select>
+                <button type="button" class="admin-btn" id="domainResetBtn">초기화</button>
+            </div>
+
+            <!-- 가독성 테이블 + 아코디언 상세 -->
+            <div class="admin-table-card">
+                <table class="admin-dom-table">
+                    <thead>
+                        <tr>
+                            <th class="admin-sortable" data-sort-col="fullDomain">도메인 <span id="sortIndDomain"></span></th>
+                            <th>상태</th>
+                            <th>레코드 · TTL</th>
+                            <th class="admin-sortable" data-sort-col="expiryDate">만료일 <span id="sortIndExpiry">▲</span></th>
+                            <th id="ownerColHead">소유자</th>
+                            <th class="admin-col-manage">관리</th>
+                        </tr>
+                    </thead>
+                    <tbody id="domainTableBody"></tbody>
+                </table>
+            </div>
+
+            <div class="admin-table-footer">
+                <span id="domainResultSummary">총 0건</span>
+                <div class="admin-pagination admin-pagination-inline" id="domainPagination"></div>
+            </div>
         </div>
 
-        <!-- Zone Management -->
+        <!-- 탭 4: 존 관리 -->
         <div id="zonesTab" class="tab-content hidden">
-            <div class="search-box">
-                <input type="text" id="zoneAddInput" placeholder="새 존 이름 (예: example.com)">
-                <button onclick="addZone()">존 추가</button>
+            <div class="admin-filter-panel">
+                <div class="admin-filter-row">
+                    <input type="text" id="zoneAddInput" placeholder="새 존 이름 (예: example.com)">
+                    <button type="button" class="admin-btn admin-btn-primary" id="zoneAddBtn">존 추가</button>
+                </div>
             </div>
-            <div id="zoneList" class="list"></div>
+            <div id="zoneList"></div>
+        </div>
+
+        <!-- 탭 5: PowerDNS <-> DB 정합성 점검 -->
+        <div id="syncTab" class="tab-content hidden">
+            <div class="sync-toolbar">
+                <button type="button" id="syncCheckBtn" class="admin-btn admin-btn-primary">정합성 점검 실행</button>
+                <div class="sync-bulk-actions">
+                    <button type="button" id="syncImportAllBtn" class="admin-btn admin-btn-info hidden">PDNS 전용 일괄 DB 귀속</button>
+                    <button type="button" id="syncDeletePdnsAllBtn" class="admin-btn admin-btn-danger hidden">PDNS 전용 일괄 PDNS 삭제</button>
+                    <button type="button" id="syncRecreateAllBtn" class="admin-btn admin-btn-info hidden">DB 전용 일괄 PDNS 재등록</button>
+                    <button type="button" id="syncClaimRecreateAllBtn" class="admin-btn admin-btn-info hidden">DB 전용 일괄 관리자 귀속+재등록</button>
+                    <button type="button" id="syncDeleteAllBtn" class="admin-btn admin-btn-danger hidden">DB 전용 일괄 DB 삭제</button>
+                </div>
+            </div>
+            <div id="syncSummary" class="sync-summary hidden"></div>
+            <div id="syncList"></div>
+        </div>
+
+        <!-- 탭 6: 시스템 관리 (점검 모드 · Redis 세션 초기화) -->
+        <div id="systemTab" class="tab-content hidden">
+            <div class="admin-kpi-grid">
+                <div class="admin-kpi-card">
+                    <div class="admin-kpi-label">서비스 상태</div>
+                    <div class="admin-kpi-val sys-status-ok" id="sysStatusVal">-</div>
+                    <div class="admin-kpi-delta" id="sysStatusSub">상태 확인 중...</div>
+                </div>
+                <div class="admin-kpi-card">
+                    <div class="admin-kpi-label">활성 Redis 세션</div>
+                    <div class="admin-kpi-val" id="sysSessionVal">-</div>
+                    <div class="admin-kpi-delta" id="sysSessionSub">내 세션 포함 (Redis 저장 기준)</div>
+                </div>
+                <div class="admin-kpi-card">
+                    <div class="admin-kpi-label">상태 전파 방식</div>
+                    <div class="admin-kpi-val admin-kpi-val-sm">Redis Pub/Sub</div>
+                    <div class="admin-kpi-delta">전체 웹 서버 메모리 캐시 자동 동기화</div>
+                </div>
+            </div>
+
+            <!-- 섹션 1: 서비스 점검 모드 -->
+            <div class="admin-chart-box sys-section">
+                <div class="sys-header">
+                    <div>
+                        <div class="sys-header-title-row">
+                            <span class="admin-chart-title">서비스 점검 모드</span>
+                            <span class="admin-pill admin-pill-muted" id="sysMaintBadge">확인 중</span>
+                        </div>
+                        <div class="sys-header-sub">
+                            전체 서버 자동 동기화 · 점검 중 관리자 계정만 로그인 가능, 그 외 요청은 점검 페이지로 이동
+                        </div>
+                    </div>
+                    <div class="sys-header-actions">
+                        <a href="/maintenance" target="_blank" rel="noopener" class="admin-btn admin-btn-link">점검 화면 보기</a>
+                        <button type="button" class="admin-btn admin-btn-primary" id="sysMaintToggleBtn">점검 모드 켜기</button>
+                    </div>
+                </div>
+
+                <div class="sys-form-grid">
+                    <div class="sys-field">
+                        <label class="sys-field-label" for="sysMaintMessage">점검 안내 문구</label>
+                        <textarea id="sysMaintMessage" rows="3" placeholder="안정적인 서비스 제공을 위해 시스템 점검을 진행하고 있습니다."></textarea>
+                    </div>
+
+                    <div class="sys-right-col">
+                        <div class="sys-field">
+                            <div class="sys-field-label-row">
+                                <label class="sys-field-label" for="sysMaintExpectedEnd">예상 종료 시각 <span>(선택)</span></label>
+                                <button type="button" class="sys-link-clear" id="sysMaintClearEndBtn">지우기</button>
+                            </div>
+                            <input type="datetime-local" id="sysMaintExpectedEnd">
+                        </div>
+
+                        <label class="sys-inline-check" id="sysClearUsersWrap">
+                            <input type="checkbox" id="sysClearUsersOnMaint">
+                            <span>점검 켜면서 내 세션 제외 전체 세션 초기화</span>
+                        </label>
+
+                        <div class="sys-right-footer">
+                            <button type="button" class="admin-btn sys-action-btn" id="sysMaintSaveTextBtn">안내 문구 저장</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 섹션 2: Redis 세션 초기화 -->
+            <div class="admin-chart-box sys-section">
+                <div class="sys-header">
+                    <div>
+                        <div class="sys-header-title-row">
+                            <span class="admin-chart-title">Redis 세션 초기화</span>
+                            <span class="admin-pill" id="sysSessPill">활성 -건</span>
+                        </div>
+                        <div class="sys-header-sub">
+                            현재 Redis에 저장된 전체 세션 수입니다. (내 세션 포함 · 분산 락·방문자 통계 키는 유지됨)
+                        </div>
+                    </div>
+                    <div class="sys-header-actions">
+                        <button type="button" class="admin-btn" id="sysGoRedisBtn">Redis 키 직접 보기</button>
+                        <button type="button" class="admin-btn" id="sysRefreshSessionsBtn">새로고침</button>
+                    </div>
+                </div>
+
+                <div class="sys-session-row">
+                    <div class="sys-mode-col">
+                        <span class="sys-field-label">초기화 범위</span>
+                        <div class="admin-period-btns" id="sysClearModeBtns">
+                            <button type="button" class="active" data-clear-mode="excludeCurrent">내 세션 제외 (권장)</button>
+                            <button type="button" data-clear-mode="all">전체 초기화 (본인 포함)</button>
+                        </div>
+                        <div class="sys-help-text" id="sysClearModeDesc">
+                            내 세션을 유지한 채 나머지 세션을 모두 삭제합니다. (역직렬화 없이 키 단위로 삭제)
+                        </div>
+                    </div>
+
+                    <div class="sys-confirm-group">
+                        <input type="text" class="sys-confirm-input" id="sysClearConfirmInput" placeholder="CLEAR 입력">
+                        <button type="button" class="admin-btn admin-btn-danger sys-action-btn" id="sysClearSessionBtn">세션 초기화</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 섹션 3: 최근 시스템 작업 이력 -->
+            <div class="admin-chart-box">
+                <div class="admin-chart-header">
+                    <span class="admin-chart-title">최근 관리자 작업 이력</span>
+                </div>
+                <div class="admin-table-scroll">
+                    <table class="admin-audit-table">
+                        <thead>
+                            <tr>
+                                <th>시각</th>
+                                <th>관리자</th>
+                                <th>작업 유형</th>
+                                <th>대상</th>
+                                <th>변경 내용</th>
+                            </tr>
+                        </thead>
+                        <tbody id="sysAuditLogBody"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- 탭 7: Redis 관리 (키 탐색 · 편집) -->
+        <div id="redisTab" class="tab-content hidden">
+            <div class="admin-kpi-grid">
+                <div class="admin-kpi-card">
+                    <div class="admin-kpi-label">전체 DB 키 (DBSIZE)</div>
+                    <div class="admin-kpi-val" id="redisStatDbSize">-</div>
+                    <div class="admin-kpi-delta">Redis 전체 키 수 · O(1)</div>
+                </div>
+                <div class="admin-kpi-card">
+                    <div class="admin-kpi-label">Redis 메모리 (INFO)</div>
+                    <div class="admin-kpi-val" id="redisStatMemory">-</div>
+                    <div class="admin-kpi-delta" id="redisStatMemorySub">maxmemory 조회 중...</div>
+                </div>
+                <div class="admin-kpi-card">
+                    <div class="admin-kpi-label">스캔 로드 건수</div>
+                    <div class="admin-kpi-val" id="redisStatLoaded">0</div>
+                    <div class="admin-kpi-delta" id="redisStatCursor">SCAN cursor=0</div>
+                </div>
+                <div class="admin-kpi-card">
+                    <div class="admin-kpi-label">메모리 정책</div>
+                    <div class="admin-kpi-val admin-kpi-val-sm" id="redisStatPolicy">-</div>
+                    <div class="admin-kpi-delta" id="redisStatPersist">RDB / AOF 조회 중...</div>
+                </div>
+            </div>
+
+            <div class="admin-quick-tabs" id="redisQuickTabs">
+                <button type="button" class="admin-quick-tab active" data-redis-pattern="*">전체 (*)</button>
+                <button type="button" class="admin-quick-tab" data-redis-pattern="system:*">시스템 (system:*)</button>
+                <button type="button" class="admin-quick-tab" data-redis-pattern="status:*">상태 (status:*)</button>
+                <button type="button" class="admin-quick-tab" data-redis-pattern="spring:session:*">세션 (spring:session:*)</button>
+                <button type="button" class="admin-quick-tab" data-redis-pattern="lock:*">분산 락 (lock:*)</button>
+                <button type="button" class="admin-quick-tab" data-redis-pattern="metrics:uv:*">방문자 (metrics:uv:*)</button>
+            </div>
+
+            <div class="admin-toolbar">
+                <input type="text" id="redisQuery" value="*" placeholder="SCAN MATCH 패턴 (예: *, metrics:uv:*, lock:*)">
+                <select id="redisTypeFilter">
+                    <option value="ALL">로드된 모든 타입</option>
+                    <option value="STRING">STRING</option>
+                    <option value="HASH">HASH</option>
+                    <option value="SET">SET</option>
+                    <option value="LIST">LIST</option>
+                    <option value="ZSET">ZSET</option>
+                </select>
+                <select id="redisScanCount">
+                    <option value="50" selected>50건씩 스캔</option>
+                    <option value="100">100건씩 스캔</option>
+                    <option value="200">200건씩 스캔</option>
+                </select>
+                <button type="button" class="admin-btn" id="redisScanBtn">SCAN 조회</button>
+                <button type="button" class="admin-btn admin-btn-primary" id="redisOpenAddBtn">+ 키 추가</button>
+            </div>
+
+            <div class="admin-table-card">
+                <table class="admin-dom-table">
+                    <thead>
+                        <tr>
+                            <th>키 (Key)</th>
+                            <th class="redis-col-type">타입</th>
+                            <th>값 미리보기</th>
+                            <th class="redis-col-ttl">TTL</th>
+                            <th class="redis-col-manage">관리</th>
+                        </tr>
+                    </thead>
+                    <tbody id="redisTableBody"></tbody>
+                </table>
+            </div>
+
+            <div class="admin-table-footer">
+                <span id="redisResultSummary">스캔 로드 0건</span>
+                <div class="admin-actions">
+                    <span id="redisCursorHint" class="admin-muted-text">행 클릭 시 상세 · MEMORY USAGE 조회</span>
+                    <button type="button" class="admin-btn hidden" id="redisLoadMoreBtn">다음 키 더 불러오기 (SCAN)</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- 탭 8: 통합 테스트 (운영 환경 진단) -->
+        <div id="testTab" class="tab-content hidden">
+            <div class="admin-kpi-grid">
+                <div class="admin-kpi-card">
+                    <div class="admin-kpi-label">실행 상태</div>
+                    <div class="admin-kpi-val" id="testStatStatus">대기</div>
+                    <div class="admin-kpi-delta" id="testStatusSub">대상 존: -</div>
+                </div>
+                <div class="admin-kpi-card">
+                    <div class="admin-kpi-label">선택 시나리오</div>
+                    <div class="admin-kpi-val" id="testSelectedCount">0 / 0</div>
+                    <div class="admin-kpi-delta" id="testSelectedSub">시나리오 메타 로딩 중...</div>
+                </div>
+                <div class="admin-kpi-card">
+                    <div class="admin-kpi-label">검증 결과</div>
+                    <div class="admin-kpi-val" id="testResultRatio">0 / 0</div>
+                    <div class="admin-kpi-delta" id="testResultSub">성공 0건 · 실패 0건</div>
+                </div>
+            </div>
+
+            <!-- 잔류 test_provider 경고 배너 (orphanTestUserCount > 0일 때 표시) -->
+            <div id="testOrphanBar" class="test-orphan-bar hidden">
+                <span id="testOrphanText">이전 실행에서 정리되지 않은 임시 계정(test_provider)이 감지되었습니다.</span>
+                <button type="button" class="admin-btn admin-btn-danger" id="testCleanupOrphansBtn">잔류 데이터 정리</button>
+            </div>
+
+            <!-- 섹션 1: 시나리오 선택 및 실행 -->
+            <div class="admin-chart-box sys-section">
+                <div class="sys-header">
+                    <div>
+                        <div class="sys-header-title-row">
+                            <span class="admin-chart-title">DNS 서비스 통합 테스트</span>
+                            <span class="admin-pill">관리자 전용</span>
+                        </div>
+                        <div class="sys-header-sub">
+                            운영 환경에서도 PowerDNS·DB·Redis 연동을 검증합니다. 임시 계정(test_provider)은 종료 시 자동 삭제됩니다.
+                        </div>
+                    </div>
+                    <div class="sys-header-actions">
+                        <select id="testZoneSelect" class="test-zone-select" aria-label="테스트 대상 존">
+                            <option value="">존 불러오는 중...</option>
+                        </select>
+                        <button type="button" class="admin-btn" id="testSelectSafeBtn">안전 프리셋</button>
+                        <button type="button" class="admin-btn admin-btn-primary" id="testRunSelectedBtn">선택 항목 실행</button>
+                        <button type="button" class="admin-btn" id="testRunAllBtn">전체 실행</button>
+                    </div>
+                </div>
+
+                <div class="test-notice-bar">
+                    <span>
+                        <strong>주의:</strong> <strong>6번(스케줄러 통합 테스트)</strong>은 실제 만료·Pending 배치를 1회 실행합니다. 일반 점검 시 <strong>안전 프리셋(6번 제외)</strong> 사용을 권장합니다.
+                    </span>
+                </div>
+
+                <div class="admin-table-scroll">
+                    <table class="test-step-table" id="testStepTable">
+                        <thead>
+                            <tr>
+                                <th class="test-col-chk"><input type="checkbox" id="testCheckAll" aria-label="전체 선택"></th>
+                                <th class="test-col-num">#</th>
+                                <th>시나리오</th>
+                                <th class="col-desc">검증 내용</th>
+                                <th class="test-col-cat">구분</th>
+                                <th class="test-col-status">상태</th>
+                            </tr>
+                        </thead>
+                        <tbody id="testStepTableBody"></tbody>
+                    </table>
+                </div>
+
+                <div class="test-progress-wrap hidden" id="testProgressWrap">
+                    <div class="test-progress-head">
+                        <span id="testProgressLabel">테스트 실행 준비 중...</span>
+                        <span id="testProgressPct">0%</span>
+                    </div>
+                    <div class="test-progress-bar">
+                        <div class="test-progress-fill admin-w-0" id="testProgressFill"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 섹션 2: 실행 상세 로그 -->
+            <div class="admin-chart-box sys-section">
+                <div class="sys-header">
+                    <div>
+                        <div class="sys-header-title-row">
+                            <span class="admin-chart-title">실행 상세 로그</span>
+                        </div>
+                        <div class="sys-header-sub" id="testResultMeta">
+                            아직 실행된 테스트가 없습니다. 상단에서 시나리오를 선택하고 실행해 주세요.
+                        </div>
+                    </div>
+                    <div class="sys-header-actions">
+                        <button type="button" class="admin-btn" id="testCopyLogBtn" disabled>로그 복사</button>
+                        <button type="button" class="admin-btn" id="testResetBtn">초기화</button>
+                    </div>
+                </div>
+
+                <div id="testCleanupWarnBox" class="test-cleanup-warn hidden"></div>
+
+                <div class="test-log-box" id="testLogBox">
+                    <div class="test-log-empty">실행 버튼을 누르면 시나리오별 검증 로그가 여기에 표시됩니다.</div>
+                </div>
+            </div>
         </div>
     </main>
 
-    <!-- Custom Modal -->
-    <div id="customModal" class="modal hidden">
-        <div class="modal-content">
-            <h3 id="modalTitle">확인</h3>
-            <p id="modalMessage"></p>
-            <input type="text" id="modalInput" class="hidden" placeholder="입력하세요...">
-            <div class="modal-actions">
-                <button id="modalConfirmBtn" class="btn-sm">확인</button>
-                <button id="modalCancelBtn" class="btn-sm btn-cancel" onclick="closeModal()">취소</button>
+    <!-- Redis + 키 추가 모달 -->
+    <div id="redisAddModal" class="admin-modal-overlay hidden">
+        <div class="admin-modal-box redis-modal-box" role="dialog" aria-modal="true" aria-labelledby="redisAddTitle">
+            <h3 id="redisAddTitle">Redis 새 키 추가</h3>
+
+            <div class="redis-modal-field">
+                <label for="redisNewKey">키 이름 (Key)</label>
+                <input type="text" id="redisNewKey" placeholder="예: system:notice 또는 cache:banner">
+            </div>
+
+            <div class="redis-modal-field">
+                <label>데이터 타입</label>
+                <div class="admin-period-btns" id="redisNewTypeBtns">
+                    <button type="button" class="active" data-new-type="STRING">STRING</button>
+                    <button type="button" data-new-type="HASH">HASH</button>
+                    <button type="button" data-new-type="SET">SET</button>
+                    <button type="button" data-new-type="LIST">LIST</button>
+                    <button type="button" data-new-type="ZSET">ZSET</button>
+                </div>
+            </div>
+
+            <div class="redis-modal-field">
+                <label for="redisNewTtl">TTL (초, -1은 영구)</label>
+                <input type="number" id="redisNewTtl" value="-1" min="-1">
+                <div class="admin-ttl-presets redis-ttl-presets">
+                    <button type="button" class="admin-btn" data-new-ttl="-1">영구 (-1)</button>
+                    <button type="button" class="admin-btn" data-new-ttl="60">60초</button>
+                    <button type="button" class="admin-btn" data-new-ttl="1800">30분</button>
+                    <button type="button" class="admin-btn" data-new-ttl="86400">24시간</button>
+                </div>
+            </div>
+
+            <div id="redisNewValString" class="redis-modal-field">
+                <label for="redisNewStringVal">값 (Value)</label>
+                <textarea id="redisNewStringVal" placeholder="저장할 문자열 값을 입력하세요."></textarea>
+            </div>
+
+            <div id="redisNewValHash" class="redis-modal-field hidden">
+                <label>초기 필드 · 값 (Field / Value — 최소 1개 필수)</label>
+                <div class="redis-modal-pair">
+                    <input type="text" id="redisNewHashField" placeholder="필드명 (예: title)">
+                    <input type="text" id="redisNewHashVal" placeholder="값 (예: 점검 안내)">
+                </div>
+            </div>
+
+            <div id="redisNewValList" class="redis-modal-field hidden">
+                <label for="redisNewListVal">초기 항목 (줄바꿈으로 여러 건 입력 · 최소 1개 필수)</label>
+                <textarea id="redisNewListVal" placeholder="항목 1&#10;항목 2"></textarea>
+            </div>
+
+            <div id="redisNewValZset" class="redis-modal-field hidden">
+                <label>초기 멤버 · 점수 (Member / Score — 최소 1개 필수)</label>
+                <div class="redis-modal-pair">
+                    <input type="text" id="redisNewZsetMember" placeholder="멤버명 (예: user:12)">
+                    <input type="number" step="any" id="redisNewZsetScore" value="1" placeholder="점수 (예: 100)">
+                </div>
+            </div>
+
+            <div class="admin-modal-actions">
+                <button type="button" class="admin-btn" id="redisAddCancelBtn">취소</button>
+                <button type="button" class="admin-btn admin-btn-primary" id="redisAddConfirmBtn">추가</button>
             </div>
         </div>
     </div>
 
-    <!-- Loading Spinner Overlay -->
+    <!-- 공통 입력/쓰기 확인 모달 -->
+    <div id="adminModalOverlay" class="admin-modal-overlay hidden">
+        <div class="admin-modal-box" role="dialog" aria-modal="true" aria-labelledby="adminModalTitle">
+            <h3 id="adminModalTitle">작업 확인</h3>
+            <div id="adminModalBody"></div>
+            <div class="admin-modal-actions" id="adminModalActions"></div>
+        </div>
+    </div>
+
+    <!-- 토스트 알림 -->
+    <div id="adminToast" class="admin-toast hidden" role="status" aria-live="polite"></div>
+
+    <!-- 로딩 스피너 오버레이 -->
     <div id="loadingOverlay" class="overlay hidden">
         <div class="spinner"></div>
     </div>
 
     <div th:replace="~{fragments/layout :: scripts}"></div>
-    <script src="../static/ObS/js/admin.js" th:src="|${staticUrl}js/admin.js|"></script>
+    <script src="../static/ObS/js/admin.js" th:src="|${staticUrl}js/admin.js?v=${appVersion}|"></script>
 </body>
 </html>

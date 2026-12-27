@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/layout :: head('서비스 점검 안내', false)}">
+    <meta charset="UTF-8">
+    <title>서비스 점검 안내</title>
+    <link rel="stylesheet" href="../static/ObS/css/style.css" th:href="|${staticUrl}css/style.css?v=${appVersion}|">
+</head>
+<body>
+    <header th:replace="~{fragments/layout :: header}"></header>
+
+    <main id="content" class="maintenance-main">
+        <div class="maintenance-container">
+            <span class="maintenance-badge">SYSTEM MAINTENANCE</span>
+            <h2 class="maintenance-title">서비스 점검 중입니다</h2>
+
+            <div class="maintenance-alert" th:if="${loginDenied}">
+                현재 시스템 점검 중으로 <strong>관리자 계정만</strong> 로그인할 수 있습니다.
+            </div>
+
+            <p class="maintenance-msg" th:text="${maintenanceMessage}">안정적인 서비스 제공을 위해 시스템 점검을 진행하고 있습니다.
+점검이 완료되는 대로 정상적으로 이용하실 수 있습니다.
+이용에 불편을 드려 죄송합니다.</p>
+
+            <div class="maintenance-schedule" th:if="${maintenanceExpectedEnd != null and !#strings.isEmpty(maintenanceExpectedEnd)}">
+                <span class="maintenance-schedule-label">예상 점검 종료 시각</span>
+                <strong th:text="${maintenanceExpectedEnd}">2026-12-27 04:00 (KST)</strong>
+            </div>
+
+            <div class="maintenance-actions">
+                <button type="button" class="btn-maintenance-refresh" data-href="/">다시 시도</button>
+            </div>
+
+            <div class="maintenance-admin-entry">
+                운영자이신가요? <a href="/login">관리자 로그인</a>
+            </div>
+        </div>
+    </main>
+
+    <div th:replace="~{fragments/layout :: scripts}"></div>
+</body>
+</html>

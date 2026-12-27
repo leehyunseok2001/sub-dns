@@ -1,0 +1,149 @@
+package top.nulldns.subdns.entity;
+
+import jakarta.persistence.CascadeType;
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.FetchType;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.ManyToOne;
+import jakarta.persistence.OneToMany;
+import jakarta.persistence.Table;
+import jakarta.persistence.UniqueConstraint;
+import lombok.AccessLevel;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import org.hibernate.Hibernate;
+import top.nulldns.subdns.common.vo.FullDomain;
+import top.nulldns.subdns.config.finalconfig.Status;
+import top.nulldns.subdns.entity.base.BaseCreatedDateEntity;
+
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+
+@Entity
+@Getter
+@Builder
+@NoArgsConstructor(access = AccessLevel.PROTECTED)
+@AllArgsConstructor
+@Table(
+        name = "user_domain",
+        uniqueConstraints = {
+            @UniqueConstraint(
+                    name = "uk_user_domain_label_zone",
+                    columnNames = {"label", "zone"}
+            )
+        }
+)
+public class UserDomain extends BaseCreatedDateEntity {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "user_id", referencedColumnName = "id", nullable = false)
+    private User user;
+
+    @Column(name = "label", nullable = false, length = 63)
+    private String label;
+
+    @Column(name = "zone", nullable = false, length = 255)
+    private String zone;
+
+    @Column(name = "expiry_date")
+    private LocalDate expiryDate;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "status", length = 15)
+    private Status status;
+
+    @OneToMany(mappedBy = "userDomain", cascade = CascadeType.ALL, orphanRemoval = true)
+    @Builder.Default
+    private List<DomainRecord> records = new ArrayList<>();
+
+    public String getFullDomain() {
+        return toFullDomain().value();
+    }
+
+    public FullDomain toFullDomain() {
+        return FullDomain.of(this.label, this.zone);
+    }
+
+    /**
+     * 도메인 연장 가능 여부 (만료 1개월 전 이후부터 가능, 만료일 없으면 false)
+     */
+    public boolean isRenewable() {
+        if (this.expiryDate == null) {
+            return false;
+        }
+        LocalDate oneMonthBeforeExpiry = this.expiryDate.minusMonths(1);
+        return LocalDate.now().isAfter(oneMonthBeforeExpiry);
+    }
+
+    /**
+     * 도메인 만료일 6개월 연장 (최대 만료일 상한 적용, 기존보다 단축 안함)
+     */
+    public void renewDate(LocalDate maximumExpiryDate) {
+        LocalDate plus6Month = this.expiryDate.plusMonths(6);
+        LocalDate nextExpiry = plus6Month.isBefore(maximumExpiryDate) ? plus6Month : maximumExpiryDate;
+        if (nextExpiry.isAfter(this.expiryDate)) {
+            this.expiryDate = nextExpiry;
+        }
+    }
+
+    public void changeStatus(Status status) {
+        this.status = status;
+    }
+
+    public void updateExpiryDate(LocalDate expiryDate) {
+        this.expiryDate = expiryDate;
+    }
+
+    /**
+     * 도메인 소유자 이전
+     */
+    public void transferOwnership(User newOwner) {
+        this.user = newOwner;
+    }
+
+    /**
+     * 레코드 추가 및 양방향 연관관계 동기화 (중복 방지)
+     */
+    public void addRecord(DomainRecord record) {
+        if (!this.records.contains(record)) {
+            this.records.add(record);
+        }
+        if (record.getUserDomain() != this) {
+            record.assignUserDomain(this);
+        }
+    }
+
+    /**
+     * 도메인 레코드 제거 (orphanRemoval 대상)
+     */
+    public void removeRecord(DomainRecord record) {
+        this.records.remove(record);
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) return true;
+        if (o == null || Hibernate.getClass(this) != Hibernate.getClass(o)) return false;
+        UserDomain that = (UserDomain) o;
+        return this.getId() != null && Objects.equals(this.getId(), that.getId());
+    }
+
+    @Override
+    public int hashCode() {
+        return Hibernate.getClass(this).hashCode();
+    }
+}

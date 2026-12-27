@@ -15,21 +15,23 @@ public class AdminInterceptor implements HandlerInterceptor {
 
     private final CheckAdminService checkAdminService;
 
+    /**
+     * 관리자 권한 체크 (비관리자면 HTML은 홈 리다이렉트, API는 403 반환)
+     */
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) throws Exception {
         HttpSession session = request.getSession(false);
-        Long memberId = (session != null) ? (Long) session.getAttribute("memberId") : null;
+        Long userId = (session != null) ? (Long) session.getAttribute("userId") : null;
 
-        if (memberId == null || !checkAdminService.isAdmin(memberId)) {
+        if (userId == null || !checkAdminService.isAdmin(userId)) {
             String acceptHeader = request.getHeader("Accept");
-            
-            // API 요청인 경우 403 Forbidden 반환
-            if (acceptHeader != null && acceptHeader.contains("application/json")) {
-                response.setStatus(HttpStatus.FORBIDDEN.value());
-                response.getWriter().write("{\"error\": \"Forbidden\", \"message\": \"Access Denied\"}");
-            } else {
-                // 일반 페이지 요청인 경우 메인으로 리다이렉트
+
+            if (acceptHeader != null && acceptHeader.contains("text/html")) {
                 response.sendRedirect("/");
+            } else {
+                response.setStatus(HttpStatus.FORBIDDEN.value());
+                response.setContentType("application/json;charset=UTF-8");
+                response.getWriter().write("{\"error\": \"Forbidden\", \"message\": \"Access Denied\"}");
             }
             return false;
         }
