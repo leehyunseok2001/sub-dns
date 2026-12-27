@@ -2,56 +2,90 @@ package top.nulldns.subdns.controller.view;
 
 import jakarta.servlet.http.HttpSession;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
-import top.nulldns.subdns.dao.Member;
-import top.nulldns.subdns.service.domain.HaveSubDomainService;
-import top.nulldns.subdns.service.domain.MemberService;
+import top.nulldns.subdns.common.vo.FullDomain;
+import top.nulldns.subdns.config.finalconfig.Status;
+import top.nulldns.subdns.entity.User;
+import top.nulldns.subdns.entity.UserDomain;
+import top.nulldns.subdns.service.domain.CheckAdminService;
+import top.nulldns.subdns.service.domain.UserDomainService;
+import top.nulldns.subdns.service.domain.UserService;
+import top.nulldns.subdns.service.facade.PDNSService;
+import top.nulldns.subdns.util.PDNSRecordValidator;
+
+import java.util.NoSuchElementException;
+import java.util.Optional;
 
 @Controller
 @RequiredArgsConstructor
 public class DomainController {
 
-    private final MemberService memberService;
-    private final HaveSubDomainService haveSubDomainService;
+    private final UserService userService;
+    private final UserDomainService userDomainService;
+    private final PDNSService pdnsService;
+    private final CheckAdminService checkAdminService;
 
+    /**
+     * 내 도메인 목록 페이지 반환
+     */
     @GetMapping("/domains")
     public String domains() {
         return "domainList";
     }
 
+    /**
+     * 도메인 상세·신규 등록 페이지 반환 (소유 여부 또는 등록 가능 여부 검증)
+     */
     @GetMapping("/domains/detail")
     public String domainDetail(@RequestParam(required = false) String subDomain,
                                @RequestParam(required = false) String zone,
                                HttpSession session,
                                Model model) {
 
-        boolean isNew = true;
-
-        // 도메인 상세 조회 시 권한 체크
-        if (subDomain != null && zone != null) {
-            Long memberId = (Long) session.getAttribute("memberId");
-            if (memberId == null) {
-                return "redirect:/login";
-            }
-
-            Member member = memberService.getMemberById(memberId);
-            String fullDomain = subDomain + "." + zone;
-
-            boolean isOwner = haveSubDomainService.isOwnerOfDomain(member, fullDomain);
-            boolean canAdd = haveSubDomainService.canAddSubDomain(fullDomain);
-
-            if (!isOwner && !canAdd) {
-                return "redirect:/domains";
-            }
-
-            isNew = !isOwner;
+        Long userId = (Long) session.getAttribute("userId");
+        if (userId == null) {
+            return "redirect:/login";
         }
 
-        model.addAttribute("subDomain", subDomain);
-        model.addAttribute("zone", zone);
+        FullDomain fullDomain;
+        try {
+            fullDomain = FullDomain.of(subDomain, zone);
+        } catch (IllegalArgumentException e) {
+            return "redirect:/domains";
+        }
+
+        User user;
+        try {
+            user = userService.getUserById(userId);
+        } catch (NoSuchElementException e) {
+            session.invalidate();
+            SecurityContextHolder.clearContext();
+            return "redirect:/login";
+        }
+
+        boolean isNew;
+        Optional<UserDomain> owned = userDomainService.getUserDomain(user, fullDomain);
+        if (owned.isPresent()) {
+            if (owned.get().getStatus() == Status.DELETE_PENDING) {
+                return "redirect:/domains";
+            }
+            isNew = false;
+        } else {
+            boolean isAdmin = checkAdminService.isAdmin(userId);
+            if (!pdnsService.isAllowZone(fullDomain.zone())
+                    || (!isAdmin && !PDNSRecordValidator.isValidLabel(fullDomain.label()))
+                    || !userDomainService.canAddSubDomain(fullDomain)) {
+                return "redirect:/domains";
+            }
+            isNew = true;
+        }
+
+        model.addAttribute("subDomain", fullDomain.labelValue());
+        model.addAttribute("zone", fullDomain.zoneValue());
         model.addAttribute("isNew", isNew);
         return "domainDetail";
     }

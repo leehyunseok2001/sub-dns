@@ -17,9 +17,10 @@ public class InstanceIdProvider {
     private final String instanceId;
 
     public InstanceIdProvider() {
-        this.instanceId = getLocalIpAddress();
+        this.instanceId = getLocalIpAddress() + "-" + UUID.randomUUID();
     }
 
+    // 인스턴스 식별용 로컬 IPv4 조회 (사설 IP 최우선 -> 공인 IP -> OS 호스트 -> unknown)
     private String getLocalIpAddress() {
         String publicIp = null;
 
@@ -60,8 +61,8 @@ public class InstanceIdProvider {
             return InetAddress.getLocalHost().getHostAddress();
             
         } catch (Exception e) {
-            log.error("IP 주소를 가져오는데 실패했습니다. 임시로 UUID를 사용합니다.", e);
-            return UUID.randomUUID().toString();
+            log.error("IP 주소를 가져오는데 실패했습니다. unknown 접두사를 사용합니다.", e);
+            return "unknown";
         }
     }
 }

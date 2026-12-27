@@ -31,27 +31,6 @@
                 회원가입 및 자동 로그인
             </button>
         </form>
-
-        <script>
-            document.addEventListener('DOMContentLoaded', function() {
-                const agreeCheckbox = document.getElementById('agree');
-                const signupBtn = document.getElementById('signupBtn');
-                const signupForm = document.getElementById('signupForm');
-
-                agreeCheckbox.addEventListener('change', function() {
-                    if (this.checked) {
-                        signupBtn.disabled = false;
-                    } else {
-                        signupBtn.disabled = true;
-                    }
-                });
-
-                signupForm.addEventListener('submit', function() {
-                    signupBtn.disabled = true;
-                    signupBtn.innerText = '처리 중...';
-                });
-            });
-        </script>
     </main>
 
     <div th:replace="~{fragments/layout :: footer}"></div>

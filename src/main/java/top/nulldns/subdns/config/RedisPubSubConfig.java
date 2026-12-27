@@ -11,6 +11,9 @@ import top.nulldns.subdns.service.infra.EventSubscriberService;
 
 @Configuration
 public class RedisPubSubConfig {
+    /**
+     * REFRESH 채널 구독용 Redis Pub/Sub 리스너 컨테이너 등록
+     */
     @Bean
     public RedisMessageListenerContainer redisMessageListenerContainer(
             RedisConnectionFactory redisConnectionFactory,
@@ -22,6 +25,9 @@ public class RedisPubSubConfig {
         return container;
     }
 
+    /**
+     * EventSubscriberService.onMessage 호출용 문자열 메시지 어댑터 등록
+     */
     @Bean
     public MessageListenerAdapter listenerAdapter(EventSubscriberService subscriber) {
         MessageListenerAdapter adapter = new MessageListenerAdapter(subscriber, "onMessage");
