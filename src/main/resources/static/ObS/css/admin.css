@@ -1211,3 +1211,492 @@
 .admin-w-90 { width: 90%; } .admin-w-91 { width: 91%; } .admin-w-92 { width: 92%; } .admin-w-93 { width: 93%; } .admin-w-94 { width: 94%; }
 .admin-w-95 { width: 95%; } .admin-w-96 { width: 96%; } .admin-w-97 { width: 97%; } .admin-w-98 { width: 98%; } .admin-w-99 { width: 99%; }
 .admin-w-100 { width: 100%; }
+
+/* ===== 탭 구분선 및 보조 유틸리티 ===== */
+.admin-tab-divider {
+    width: 1px;
+    height: 18px;
+    background: #d1d5db;
+    align-self: center;
+    margin: 0 0.2rem;
+}
+
+.admin-kpi-val-sm {
+    font-size: 1.15rem;
+}
+
+.admin-muted-text {
+    color: #6b7280;
+}
+
+.admin-btn-link {
+    display: inline-flex;
+    align-items: center;
+    text-decoration: none;
+    line-height: 1.2;
+}
+
+/* ===== 탭 6: 시스템 관리 (점검 모드 · Redis 세션 초기화) ===== */
+.sys-status-ok {
+    color: var(--success);
+}
+
+.sys-status-maint {
+    color: #c2410c;
+}
+
+.sys-section {
+    margin-bottom: 1rem;
+}
+
+.sys-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    margin-bottom: 1rem;
+}
+
+.sys-header-title-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+.sys-header-sub {
+    font-size: 0.8rem;
+    color: #6b7280;
+    margin-top: 0.3rem;
+}
+
+.sys-header-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    align-items: center;
+}
+
+.sys-form-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.35fr) minmax(240px, 1fr);
+    gap: 1rem;
+    align-items: start;
+}
+
+@media (max-width: 760px) {
+    .sys-form-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+.sys-field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+}
+
+.sys-field-label {
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: #374151;
+}
+
+.sys-field-label span {
+    font-weight: 400;
+    color: #6b7280;
+}
+
+.sys-field-label-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.sys-field .sys-link-clear {
+    width: auto;
+    margin: 0;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: #6b7280;
+    font-size: 0.75rem;
+    font-weight: 500;
+    cursor: pointer;
+}
+
+.sys-field .sys-link-clear:hover:not(:disabled) {
+    background: transparent;
+    color: #111827;
+    text-decoration: underline;
+    transform: none;
+    box-shadow: none;
+}
+
+.sys-field textarea,
+.sys-field input[type="text"],
+.sys-field input[type="datetime-local"] {
+    width: 100%;
+    margin: 0;
+    padding: 0.65rem 0.8rem;
+    border: 1px solid #d1d5db;
+    border-radius: 8px;
+    font-size: 0.86rem;
+    line-height: 1.55;
+    color: #111827;
+    background: #fff;
+    font-family: inherit;
+}
+
+.sys-field textarea {
+    resize: vertical;
+    min-height: 92px;
+}
+
+.sys-field textarea:focus,
+.sys-field input[type="text"]:focus,
+.sys-field input[type="datetime-local"]:focus,
+.sys-confirm-group .sys-confirm-input:focus {
+    outline: none;
+    border-color: var(--primary);
+    box-shadow: 0 0 0 3px rgba(255, 159, 0, 0.15);
+}
+
+.sys-right-col {
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+}
+
+.sys-inline-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    font-size: 0.82rem;
+    color: #374151;
+    cursor: pointer;
+    user-select: none;
+}
+
+.sys-inline-check input[type="checkbox"] {
+    width: 15px;
+    height: 15px;
+    margin: 0;
+    accent-color: var(--primary);
+}
+
+.sys-right-footer {
+    display: flex;
+    justify-content: flex-end;
+}
+
+.sys-action-btn {
+    padding: 7px 14px;
+    font-size: 0.82rem;
+}
+
+.sys-session-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    flex-wrap: wrap;
+    gap: 1rem;
+}
+
+.sys-mode-col {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+}
+
+.sys-help-text {
+    font-size: 0.8rem;
+    color: #6b7280;
+    line-height: 1.5;
+}
+
+.sys-confirm-group {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    flex-wrap: wrap;
+}
+
+.sys-confirm-group .sys-confirm-input {
+    width: 150px;
+    margin: 0;
+    padding: 7px 10px;
+    border: 1px solid #d1d5db;
+    border-radius: 6px;
+    font-size: 0.82rem;
+    background: #fff;
+}
+
+/* ===== 탭 7: Redis 관리 (탐색기 · 편집기 · + 키 추가 모달) ===== */
+.redis-col-type {
+    width: 82px;
+}
+
+.redis-col-ttl {
+    width: 115px;
+}
+
+.redis-col-manage {
+    width: 84px;
+    text-align: right;
+}
+
+.redis-col-idx {
+    width: 48px;
+    color: #6b7280;
+}
+
+.redis-col-score {
+    width: 120px;
+}
+
+.redis-col-action {
+    width: 96px;
+    white-space: nowrap;
+    text-align: right;
+}
+
+.redis-td-right {
+    text-align: right;
+    white-space: nowrap;
+}
+
+.redis-empty-cell {
+    text-align: center;
+    padding: 2rem;
+    color: #6b7280;
+}
+
+.redis-key-name {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.83rem;
+    font-weight: 600;
+    color: #111827;
+    word-break: break-all;
+}
+
+.redis-key-name-normal {
+    font-weight: 500;
+}
+
+.redis-val-preview {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.79rem;
+    color: #4b5563;
+    max-width: 310px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.redis-editor-textarea {
+    width: 100%;
+    margin: 0;
+    padding: 0.65rem 0.75rem;
+    border: 1px solid #d1d5db;
+    border-radius: 8px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.82rem;
+    line-height: 1.55;
+    min-height: 92px;
+    resize: vertical;
+    background: #fff;
+    color: #111827;
+}
+
+.redis-editor-textarea:focus,
+.admin-detail-panel .redis-inline-input:focus,
+.redis-ttl-row input[type="number"]:focus,
+.redis-modal-field input:focus,
+.redis-modal-field textarea:focus {
+    outline: none;
+    border-color: var(--primary);
+    box-shadow: 0 0 0 3px rgba(255, 159, 0, 0.15);
+}
+
+.redis-editor-textarea:disabled {
+    background: #f3f4f6;
+    color: #6b7280;
+    cursor: not-allowed;
+}
+
+.redis-editor-footer {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 0.55rem;
+}
+
+.redis-help-sm {
+    font-size: 0.74rem;
+    color: #6b7280;
+    line-height: 1.45;
+}
+
+.redis-help-mt {
+    margin-top: 0.45rem;
+}
+
+.redis-list-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-bottom: 0.55rem;
+}
+
+.redis-detail-sec-title {
+    margin-bottom: 0;
+}
+
+.admin-detail-panel .redis-inline-input {
+    width: 100%;
+    margin: 0;
+    padding: 6px 9px;
+    border: 1px solid #d1d5db;
+    border-radius: 6px;
+    font-size: 0.8rem;
+    background: #fff;
+    color: #111827;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.admin-detail-panel .redis-inline-score {
+    max-width: 110px;
+}
+
+.redis-add-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    align-items: center;
+    margin-top: 0.65rem;
+    padding-top: 0.65rem;
+    border-top: 1px dashed #e5e7eb;
+}
+
+.redis-add-row .redis-inline-input {
+    flex: 1;
+    min-width: 120px;
+}
+
+.redis-ttl-row {
+    display: flex;
+    gap: 0.45rem;
+    align-items: center;
+}
+
+.redis-ttl-row input[type="number"] {
+    flex: 1;
+    width: auto;
+    margin: 0;
+    padding: 6px 9px;
+    border: 1px solid #d1d5db;
+    border-radius: 6px;
+    font-size: 0.82rem;
+    background: #fff;
+}
+
+.redis-ttl-presets {
+    margin: 0.25rem 0 0;
+}
+
+.redis-kv-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+    font-size: 0.8rem;
+    color: #374151;
+}
+
+.redis-kv-meta span {
+    color: #6b7280;
+}
+
+.redis-note {
+    font-size: 0.76rem;
+    color: #6b7280;
+    line-height: 1.45;
+    background: #f8fafc;
+    border: 1px solid #e5e7eb;
+    border-radius: 6px;
+    padding: 0.5rem 0.65rem;
+}
+
+.redis-trunc-note {
+    font-size: 0.75rem;
+    color: #c2410c;
+    background: #fff7ed;
+    border: 1px solid #fed7aa;
+    border-radius: 6px;
+    padding: 0.4rem 0.6rem;
+    margin-bottom: 0.55rem;
+}
+
+.redis-field-name {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-weight: 600;
+    color: #1f2937;
+    white-space: nowrap;
+}
+
+.redis-binary-badge {
+    display: inline-block;
+    padding: 1px 6px;
+    border-radius: 4px;
+    font-size: 0.72rem;
+    background: #f3f4f6;
+    color: #6b7280;
+    border: 1px solid #e5e7eb;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.redis-modal-box {
+    max-width: 520px;
+}
+
+.redis-modal-field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    margin-bottom: 0.85rem;
+}
+
+.redis-modal-field label {
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: #374151;
+}
+
+.redis-modal-field input,
+.redis-modal-field textarea {
+    width: 100%;
+    margin: 0;
+    padding: 0.6rem 0.75rem;
+    border: 1px solid #d1d5db;
+    border-radius: 8px;
+    font-size: 0.84rem;
+    background: #fff;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.redis-modal-field textarea {
+    min-height: 82px;
+    resize: vertical;
+}
+
+.redis-modal-pair {
+    display: grid;
+    grid-template-columns: 1fr 1.4fr;
+    gap: 0.5rem;
+}

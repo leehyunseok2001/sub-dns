@@ -8,12 +8,19 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.ConcurrencyFailureException;
+import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import top.nulldns.subdns.common.vo.DomainZone;
+import top.nulldns.subdns.dto.AdminSystemDto;
 import top.nulldns.subdns.dto.PDNSDto;
 import top.nulldns.subdns.service.facade.AdminService;
+import top.nulldns.subdns.service.infra.MaintenanceModeService;
+import top.nulldns.subdns.service.infra.RedisBrowserAdminService;
+import top.nulldns.subdns.service.infra.RedisSessionAdminService;
 
+import java.util.List;
 import java.util.NoSuchElementException;
 import java.util.Set;
 
@@ -24,6 +31,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -37,6 +45,15 @@ class AdminRestControllerTest {
 
     @Mock
     private top.nulldns.subdns.service.domain.AdminAuditLogService adminAuditLogService;
+
+    @Mock
+    private MaintenanceModeService maintenanceModeService;
+
+    @Mock
+    private RedisSessionAdminService redisSessionAdminService;
+
+    @Mock
+    private RedisBrowserAdminService redisBrowserAdminService;
 
     @InjectMocks
     private AdminRestController adminRestController;
@@ -304,5 +321,143 @@ class AdminRestControllerTest {
         mockMvc.perform(post("/admin/domains/10/records/101/ttl").param("ttl", "30"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message").value("TTL은 60초 이상 86400초 이하로 입력해야 합니다."));
+    }
+
+    @Test
+    @DisplayName("GET/POST /admin/system/maintenance: 점검 상태 조회 및 활성화(+타 세션 초기화)·감사 로그 기록")
+    void systemMaintenance_GetAndPost() throws Exception {
+        given(maintenanceModeService.getState())
+                .willReturn(new MaintenanceModeService.MaintenanceState(false, "기본 문구", ""));
+
+        mockMvc.perform(get("/admin/system/maintenance"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.enabled").value(false))
+                .andExpect(jsonPath("$.message").value("기본 문구"));
+
+        given(maintenanceModeService.updateMaintenance(true, "점검 안내", "2026-12-27T04:00"))
+                .willReturn(new MaintenanceModeService.MaintenanceState(true, "점검 안내", "2026-12-27T04:00"));
+        MockHttpSession session = new MockHttpSession(null, "admin-sess-1");
+        session.setAttribute("userId", 1L);
+        session.setAttribute("id", "admin01");
+        given(redisSessionAdminService.clearSessions(true, "admin-sess-1"))
+                .willReturn(AdminSystemDto.SessionClearResult.builder()
+                        .deletedSessions(3L).deletedKeys(6L).excludedCurrent(true).build());
+
+        mockMvc.perform(post("/admin/system/maintenance")
+                        .session(session)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"enabled\":true,\"message\":\"점검 안내\",\"expectedEnd\":\"2026-12-27T04:00\",\"clearOtherSessions\":true}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.enabled").value(true))
+                .andExpect(jsonPath("$.clearedSessions").value(3));
+
+        verify(adminAuditLogService).record(
+                org.mockito.ArgumentMatchers.eq(1L),
+                org.mockito.ArgumentMatchers.eq("admin01 (ID:1)"),
+                org.mockito.ArgumentMatchers.eq("점검 모드 활성화"),
+                org.mockito.ArgumentMatchers.eq("system:maintenance"),
+                org.mockito.ArgumentMatchers.contains("세션 3건")
+        );
+    }
+
+    @Test
+    @DisplayName("GET/POST /admin/system/sessions/*: 세션 수 조회 및 확인 코드 검증 후 초기화")
+    void systemSessions_CountAndClear() throws Exception {
+        MockHttpSession session = new MockHttpSession(null, "admin-sess-2");
+        given(redisSessionAdminService.countActiveSessions()).willReturn(5L);
+
+        mockMvc.perform(get("/admin/system/sessions/count").session(session))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.activeSessions").value(5))
+                .andExpect(jsonPath("$.currentSessionIncluded").value(true));
+
+        mockMvc.perform(post("/admin/system/sessions/clear")
+                        .session(session)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"excludeCurrent\":true,\"confirmCode\":\"WRONG\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").isNotEmpty());
+
+        given(redisSessionAdminService.clearSessions(true, "admin-sess-2"))
+                .willReturn(AdminSystemDto.SessionClearResult.builder()
+                        .deletedSessions(4L).deletedKeys(8L).excludedCurrent(true).build());
+
+        mockMvc.perform(post("/admin/system/sessions/clear")
+                        .session(session)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"excludeCurrent\":true,\"confirmCode\":\"CLEAR\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.deletedSessions").value(4))
+                .andExpect(jsonPath("$.deletedKeys").value(8))
+                .andExpect(jsonPath("$.excludedCurrent").value(true));
+    }
+
+    @Test
+    @DisplayName("GET/POST/PUT /admin/redis/*: 요약·SCAN·상세·수정·TTL·RENAMENX·삭제 계약 검증")
+    void redisBrowserEndpoints_ContractVerification() throws Exception {
+        given(redisBrowserAdminService.getSummary()).willReturn(
+                AdminSystemDto.RedisSummaryResponse.builder()
+                        .dbSize(12L).usedMemoryHuman("1.5M").maxMemoryHuman("1.0G").maxMemoryPolicy("noeviction")
+                        .rdbSave("900 1").aofEnabled("yes").build()
+        );
+        mockMvc.perform(get("/admin/redis/summary"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.dbSize").value(12))
+                .andExpect(jsonPath("$.aofEnabled").value("yes"));
+
+        given(redisBrowserAdminService.scanKeys("system:*", "0", 50)).willReturn(
+                AdminSystemDto.RedisScanResponse.builder()
+                        .pattern("system:*").cursor("0").nextCursor("0").finished(true)
+                        .items(List.of(AdminSystemDto.RedisKeyItem.builder()
+                                .key("system:maintenance").type("HASH").ttl(-1L).namespace("system")
+                                .protectedKey(true).readOnly(false).preview("3개 필드").build()))
+                        .build()
+        );
+        mockMvc.perform(get("/admin/redis/keys")
+                        .param("pattern", "system:*")
+                        .param("cursor", "0")
+                        .param("count", "50"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].key").value("system:maintenance"))
+                .andExpect(jsonPath("$.finished").value(true));
+
+        given(redisBrowserAdminService.getKeyDetail("app:k/1:2")).willReturn(
+                AdminSystemDto.RedisKeyDetailResponse.builder()
+                        .key("app:k/1:2").type("STRING").ttl(300L).memoryBytes(64L).stringValue("v1").build()
+        );
+        mockMvc.perform(get("/admin/redis/key").param("key", "app:k/1:2"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.key").value("app:k/1:2"))
+                .andExpect(jsonPath("$.stringValue").value("v1"));
+
+        mockMvc.perform(put("/admin/redis/key/string")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"key\":\"app:k/1:2\",\"value\":\"v2\"}"))
+                .andExpect(status().isOk());
+        verify(redisBrowserAdminService).updateString("app:k/1:2", "v2");
+
+        given(redisBrowserAdminService.deleteHashField("app:h", "f1"))
+                .willReturn(AdminSystemDto.KeyDeletedResponse.builder().keyDeleted(true).build());
+        mockMvc.perform(post("/admin/redis/key/hash/delete")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"key\":\"app:h\",\"field\":\"f1\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.keyDeleted").value(true));
+
+        given(redisBrowserAdminService.renameKey("app:old", "app:new"))
+                .willReturn(AdminSystemDto.RenameKeyResponse.builder().key("app:new").build());
+        mockMvc.perform(put("/admin/redis/key/rename")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"key\":\"app:old\",\"newKey\":\"app:new\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.key").value("app:new"));
+
+        given(redisBrowserAdminService.deleteKey("app:new"))
+                .willReturn(AdminSystemDto.DeleteKeyResponse.builder().deleted(true).build());
+        mockMvc.perform(post("/admin/redis/key/delete")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"key\":\"app:new\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.deleted").value(true));
     }
 }

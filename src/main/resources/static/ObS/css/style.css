@@ -831,3 +831,108 @@ p.msg {
   color: #856404;
 }
 
+/* === Service Maintenance Page === */
+.maintenance-main {
+  max-width: 540px;
+  padding: 2.5rem 2rem;
+  text-align: center;
+}
+
+.maintenance-container {
+  width: 100%;
+}
+
+.maintenance-badge {
+  display: inline-block;
+  padding: 0.3rem 0.85rem;
+  border-radius: 999px;
+  background: #fff3e6;
+  color: var(--primary);
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  margin-bottom: 1rem;
+}
+
+.maintenance-title {
+  font-size: 1.5rem;
+  font-weight: 700;
+  color: var(--text-main);
+  margin-bottom: 1rem;
+}
+
+.maintenance-alert {
+  background: #fff5f5;
+  border: 1px solid #f5c2c7;
+  color: var(--danger);
+  border-radius: 8px;
+  padding: 0.75rem 1rem;
+  font-size: 0.86rem;
+  margin-bottom: 1.25rem;
+}
+
+.maintenance-msg {
+  color: var(--text-sub);
+  line-height: 1.75;
+  font-size: 0.95rem;
+  margin-bottom: 1.4rem;
+  white-space: pre-line;
+}
+
+.maintenance-schedule {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 0.85rem 1rem;
+  margin-bottom: 1.4rem;
+  font-size: 0.9rem;
+  color: var(--text-main);
+}
+
+.maintenance-schedule-label {
+  display: block;
+  font-size: 0.76rem;
+  color: var(--text-sub);
+  margin-bottom: 0.25rem;
+}
+
+.maintenance-actions {
+  display: flex;
+  justify-content: center;
+  gap: 0.65rem;
+  margin-bottom: 1.4rem;
+}
+
+.btn-maintenance-refresh {
+  width: auto;
+  margin: 0;
+  background: var(--primary);
+  color: #fff;
+  border: none;
+  border-radius: 8px;
+  padding: 0.65rem 1.4rem;
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn-maintenance-refresh:hover:not(:disabled) {
+  background: var(--primary-hover);
+}
+
+.maintenance-admin-entry {
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+  font-size: 0.8rem;
+  color: #888;
+}
+
+.maintenance-admin-entry a {
+  color: #6b7280;
+  text-decoration: underline;
+}
+
+.maintenance-admin-entry a:hover {
+  color: var(--text-main);
+}
+

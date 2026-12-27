@@ -37,13 +37,17 @@
             </div>
         </div>
 
-        <!-- 네비게이션 탭 -->
+        <!-- 네비게이션 탭 (현황 | 서비스 자원 | 운영·인프라) -->
         <div class="admin-tabs" id="adminTabs">
             <button type="button" class="tab-btn active" data-tab="stats">통계 · 현황</button>
+            <span class="admin-tab-divider" aria-hidden="true"></span>
             <button type="button" class="tab-btn" data-tab="users">사용자 관리</button>
             <button type="button" class="tab-btn" data-tab="domains">도메인 관리</button>
             <button type="button" class="tab-btn" data-tab="zones">존 관리</button>
+            <span class="admin-tab-divider" aria-hidden="true"></span>
             <button type="button" class="tab-btn" data-tab="sync">정합성 점검</button>
+            <button type="button" class="tab-btn" data-tab="system">시스템 관리</button>
+            <button type="button" class="tab-btn" data-tab="redis">Redis 관리</button>
         </div>
 
         <!-- 탭 1: 통계 · 현황 -->
@@ -254,7 +258,273 @@
             <div id="syncSummary" class="sync-summary hidden"></div>
             <div id="syncList"></div>
         </div>
+
+        <!-- 탭 6: 시스템 관리 (점검 모드 · Redis 세션 초기화) -->
+        <div id="systemTab" class="tab-content hidden">
+            <div class="admin-kpi-grid">
+                <div class="admin-kpi-card">
+                    <div class="admin-kpi-label">서비스 상태</div>
+                    <div class="admin-kpi-val sys-status-ok" id="sysStatusVal">-</div>
+                    <div class="admin-kpi-delta" id="sysStatusSub">상태 확인 중...</div>
+                </div>
+                <div class="admin-kpi-card">
+                    <div class="admin-kpi-label">활성 Redis 세션</div>
+                    <div class="admin-kpi-val" id="sysSessionVal">-</div>
+                    <div class="admin-kpi-delta" id="sysSessionSub">내 세션 포함 (Redis 저장 기준)</div>
+                </div>
+                <div class="admin-kpi-card">
+                    <div class="admin-kpi-label">상태 전파 방식</div>
+                    <div class="admin-kpi-val admin-kpi-val-sm">Redis Pub/Sub</div>
+                    <div class="admin-kpi-delta">전체 웹 서버 메모리 캐시 자동 동기화</div>
+                </div>
+            </div>
+
+            <!-- 섹션 1: 서비스 점검 모드 -->
+            <div class="admin-chart-box sys-section">
+                <div class="sys-header">
+                    <div>
+                        <div class="sys-header-title-row">
+                            <span class="admin-chart-title">서비스 점검 모드</span>
+                            <span class="admin-pill admin-pill-muted" id="sysMaintBadge">확인 중</span>
+                        </div>
+                        <div class="sys-header-sub">
+                            전체 서버 자동 동기화 · 점검 중 관리자 계정만 로그인 가능, 그 외 요청은 점검 페이지로 이동
+                        </div>
+                    </div>
+                    <div class="sys-header-actions">
+                        <a href="/maintenance" target="_blank" rel="noopener" class="admin-btn admin-btn-link">점검 화면 보기</a>
+                        <button type="button" class="admin-btn admin-btn-primary" id="sysMaintToggleBtn">점검 모드 켜기</button>
+                    </div>
+                </div>
+
+                <div class="sys-form-grid">
+                    <div class="sys-field">
+                        <label class="sys-field-label" for="sysMaintMessage">점검 안내 문구</label>
+                        <textarea id="sysMaintMessage" rows="3" placeholder="안정적인 서비스 제공을 위해 시스템 점검을 진행하고 있습니다."></textarea>
+                    </div>
+
+                    <div class="sys-right-col">
+                        <div class="sys-field">
+                            <div class="sys-field-label-row">
+                                <label class="sys-field-label" for="sysMaintExpectedEnd">예상 종료 시각 <span>(선택)</span></label>
+                                <button type="button" class="sys-link-clear" id="sysMaintClearEndBtn">지우기</button>
+                            </div>
+                            <input type="datetime-local" id="sysMaintExpectedEnd">
+                        </div>
+
+                        <label class="sys-inline-check" id="sysClearUsersWrap">
+                            <input type="checkbox" id="sysClearUsersOnMaint">
+                            <span>점검 켜면서 내 세션 제외 전체 세션 초기화</span>
+                        </label>
+
+                        <div class="sys-right-footer">
+                            <button type="button" class="admin-btn sys-action-btn" id="sysMaintSaveTextBtn">안내 문구 저장</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 섹션 2: Redis 세션 초기화 -->
+            <div class="admin-chart-box sys-section">
+                <div class="sys-header">
+                    <div>
+                        <div class="sys-header-title-row">
+                            <span class="admin-chart-title">Redis 세션 초기화</span>
+                            <span class="admin-pill" id="sysSessPill">활성 -건</span>
+                        </div>
+                        <div class="sys-header-sub">
+                            현재 Redis에 저장된 전체 세션 수입니다. (내 세션 포함 · 분산 락·방문자 통계 키는 유지됨)
+                        </div>
+                    </div>
+                    <div class="sys-header-actions">
+                        <button type="button" class="admin-btn" id="sysGoRedisBtn">Redis 키 직접 보기</button>
+                        <button type="button" class="admin-btn" id="sysRefreshSessionsBtn">새로고침</button>
+                    </div>
+                </div>
+
+                <div class="sys-session-row">
+                    <div class="sys-mode-col">
+                        <span class="sys-field-label">초기화 범위</span>
+                        <div class="admin-period-btns" id="sysClearModeBtns">
+                            <button type="button" class="active" data-clear-mode="excludeCurrent">내 세션 제외 (권장)</button>
+                            <button type="button" data-clear-mode="all">전체 초기화 (본인 포함)</button>
+                        </div>
+                        <div class="sys-help-text" id="sysClearModeDesc">
+                            내 세션을 유지한 채 나머지 세션을 모두 삭제합니다. (역직렬화 없이 키 단위로 삭제)
+                        </div>
+                    </div>
+
+                    <div class="sys-confirm-group">
+                        <input type="text" class="sys-confirm-input" id="sysClearConfirmInput" placeholder="CLEAR 입력">
+                        <button type="button" class="admin-btn admin-btn-danger sys-action-btn" id="sysClearSessionBtn">세션 초기화</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 섹션 3: 최근 시스템 작업 이력 -->
+            <div class="admin-chart-box">
+                <div class="admin-chart-header">
+                    <span class="admin-chart-title">최근 관리자 작업 이력</span>
+                </div>
+                <div class="admin-table-scroll">
+                    <table class="admin-audit-table">
+                        <thead>
+                            <tr>
+                                <th>시각</th>
+                                <th>관리자</th>
+                                <th>작업 유형</th>
+                                <th>대상</th>
+                                <th>변경 내용</th>
+                            </tr>
+                        </thead>
+                        <tbody id="sysAuditLogBody"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- 탭 7: Redis 관리 (키 탐색 · 편집) -->
+        <div id="redisTab" class="tab-content hidden">
+            <div class="admin-kpi-grid">
+                <div class="admin-kpi-card">
+                    <div class="admin-kpi-label">전체 DB 키 (DBSIZE)</div>
+                    <div class="admin-kpi-val" id="redisStatDbSize">-</div>
+                    <div class="admin-kpi-delta">Redis 전체 키 수 · O(1)</div>
+                </div>
+                <div class="admin-kpi-card">
+                    <div class="admin-kpi-label">Redis 메모리 (INFO)</div>
+                    <div class="admin-kpi-val" id="redisStatMemory">-</div>
+                    <div class="admin-kpi-delta" id="redisStatMemorySub">maxmemory 조회 중...</div>
+                </div>
+                <div class="admin-kpi-card">
+                    <div class="admin-kpi-label">스캔 로드 건수</div>
+                    <div class="admin-kpi-val" id="redisStatLoaded">0</div>
+                    <div class="admin-kpi-delta" id="redisStatCursor">SCAN cursor=0</div>
+                </div>
+                <div class="admin-kpi-card">
+                    <div class="admin-kpi-label">메모리 정책</div>
+                    <div class="admin-kpi-val admin-kpi-val-sm" id="redisStatPolicy">-</div>
+                    <div class="admin-kpi-delta" id="redisStatPersist">RDB / AOF 조회 중...</div>
+                </div>
+            </div>
+
+            <div class="admin-quick-tabs" id="redisQuickTabs">
+                <button type="button" class="admin-quick-tab active" data-redis-pattern="*">전체 (*)</button>
+                <button type="button" class="admin-quick-tab" data-redis-pattern="system:*">시스템 (system:*)</button>
+                <button type="button" class="admin-quick-tab" data-redis-pattern="status:*">상태 (status:*)</button>
+                <button type="button" class="admin-quick-tab" data-redis-pattern="spring:session:*">세션 (spring:session:*)</button>
+                <button type="button" class="admin-quick-tab" data-redis-pattern="lock:*">분산 락 (lock:*)</button>
+                <button type="button" class="admin-quick-tab" data-redis-pattern="metrics:uv:*">방문자 (metrics:uv:*)</button>
+            </div>
+
+            <div class="admin-toolbar">
+                <input type="text" id="redisQuery" value="*" placeholder="SCAN MATCH 패턴 (예: *, metrics:uv:*, lock:*)">
+                <select id="redisTypeFilter">
+                    <option value="ALL">로드된 모든 타입</option>
+                    <option value="STRING">STRING</option>
+                    <option value="HASH">HASH</option>
+                    <option value="SET">SET</option>
+                    <option value="LIST">LIST</option>
+                    <option value="ZSET">ZSET</option>
+                </select>
+                <select id="redisScanCount">
+                    <option value="50" selected>50건씩 스캔</option>
+                    <option value="100">100건씩 스캔</option>
+                    <option value="200">200건씩 스캔</option>
+                </select>
+                <button type="button" class="admin-btn" id="redisScanBtn">SCAN 조회</button>
+                <button type="button" class="admin-btn admin-btn-primary" id="redisOpenAddBtn">+ 키 추가</button>
+            </div>
+
+            <div class="admin-table-card">
+                <table class="admin-dom-table">
+                    <thead>
+                        <tr>
+                            <th>키 (Key)</th>
+                            <th class="redis-col-type">타입</th>
+                            <th>값 미리보기</th>
+                            <th class="redis-col-ttl">TTL</th>
+                            <th class="redis-col-manage">관리</th>
+                        </tr>
+                    </thead>
+                    <tbody id="redisTableBody"></tbody>
+                </table>
+            </div>
+
+            <div class="admin-table-footer">
+                <span id="redisResultSummary">스캔 로드 0건</span>
+                <div class="admin-actions">
+                    <span id="redisCursorHint" class="admin-muted-text">행 클릭 시 상세 · MEMORY USAGE 조회</span>
+                    <button type="button" class="admin-btn hidden" id="redisLoadMoreBtn">다음 키 더 불러오기 (SCAN)</button>
+                </div>
+            </div>
+        </div>
     </main>
+
+    <!-- Redis + 키 추가 모달 -->
+    <div id="redisAddModal" class="admin-modal-overlay hidden">
+        <div class="admin-modal-box redis-modal-box" role="dialog" aria-modal="true" aria-labelledby="redisAddTitle">
+            <h3 id="redisAddTitle">Redis 새 키 추가</h3>
+
+            <div class="redis-modal-field">
+                <label for="redisNewKey">키 이름 (Key)</label>
+                <input type="text" id="redisNewKey" placeholder="예: system:notice 또는 cache:banner">
+            </div>
+
+            <div class="redis-modal-field">
+                <label>데이터 타입</label>
+                <div class="admin-period-btns" id="redisNewTypeBtns">
+                    <button type="button" class="active" data-new-type="STRING">STRING</button>
+                    <button type="button" data-new-type="HASH">HASH</button>
+                    <button type="button" data-new-type="SET">SET</button>
+                    <button type="button" data-new-type="LIST">LIST</button>
+                    <button type="button" data-new-type="ZSET">ZSET</button>
+                </div>
+            </div>
+
+            <div class="redis-modal-field">
+                <label for="redisNewTtl">TTL (초, -1은 영구)</label>
+                <input type="number" id="redisNewTtl" value="-1" min="-1">
+                <div class="admin-ttl-presets redis-ttl-presets">
+                    <button type="button" class="admin-btn" data-new-ttl="-1">영구 (-1)</button>
+                    <button type="button" class="admin-btn" data-new-ttl="60">60초</button>
+                    <button type="button" class="admin-btn" data-new-ttl="1800">30분</button>
+                    <button type="button" class="admin-btn" data-new-ttl="86400">24시간</button>
+                </div>
+            </div>
+
+            <div id="redisNewValString" class="redis-modal-field">
+                <label for="redisNewStringVal">값 (Value)</label>
+                <textarea id="redisNewStringVal" placeholder="저장할 문자열 값을 입력하세요."></textarea>
+            </div>
+
+            <div id="redisNewValHash" class="redis-modal-field hidden">
+                <label>초기 필드 · 값 (Field / Value — 최소 1개 필수)</label>
+                <div class="redis-modal-pair">
+                    <input type="text" id="redisNewHashField" placeholder="필드명 (예: title)">
+                    <input type="text" id="redisNewHashVal" placeholder="값 (예: 점검 안내)">
+                </div>
+            </div>
+
+            <div id="redisNewValList" class="redis-modal-field hidden">
+                <label for="redisNewListVal">초기 항목 (줄바꿈으로 여러 건 입력 · 최소 1개 필수)</label>
+                <textarea id="redisNewListVal" placeholder="항목 1&#10;항목 2"></textarea>
+            </div>
+
+            <div id="redisNewValZset" class="redis-modal-field hidden">
+                <label>초기 멤버 · 점수 (Member / Score — 최소 1개 필수)</label>
+                <div class="redis-modal-pair">
+                    <input type="text" id="redisNewZsetMember" placeholder="멤버명 (예: user:12)">
+                    <input type="number" step="any" id="redisNewZsetScore" value="1" placeholder="점수 (예: 100)">
+                </div>
+            </div>
+
+            <div class="admin-modal-actions">
+                <button type="button" class="admin-btn" id="redisAddCancelBtn">취소</button>
+                <button type="button" class="admin-btn admin-btn-primary" id="redisAddConfirmBtn">추가</button>
+            </div>
+        </div>
+    </div>
 
     <!-- 공통 입력/쓰기 확인 모달 -->
     <div id="adminModalOverlay" class="admin-modal-overlay hidden">

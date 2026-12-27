@@ -5,18 +5,23 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.security.servlet.PathRequest;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.access.intercept.AuthorizationFilter;
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
 import org.springframework.security.web.csrf.CsrfFilter;
 import org.springframework.security.web.csrf.CsrfToken;
 import org.springframework.security.web.csrf.CsrfTokenRequestAttributeHandler;
 import org.springframework.security.web.savedrequest.NullRequestCache;
 import org.springframework.web.filter.OncePerRequestFilter;
+import top.nulldns.subdns.common.filter.MaintenanceFilter;
+import top.nulldns.subdns.service.domain.CheckAdminService;
+import top.nulldns.subdns.service.infra.MaintenanceModeService;
 
 import java.io.IOException;
 import java.net.URI;
@@ -26,6 +31,8 @@ import java.net.URI;
 @RequiredArgsConstructor
 public class SecurityConfig {
     private final StorageProperties storageProperties;
+    private final ObjectProvider<MaintenanceModeService> maintenanceModeServiceProvider;
+    private final ObjectProvider<CheckAdminService> checkAdminServiceProvider;
 
     /**
      * Spring Security 필터 체인 구성 (CSRF·OAuth2·경로 인가·CSP 필터)
@@ -42,7 +49,7 @@ public class SecurityConfig {
                 )
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(PathRequest.toStaticResources().atCommonLocations()).permitAll()
-                        .requestMatchers("/", "/login", "/banned", "/terms", "/privacy", "/error").permitAll()
+                        .requestMatchers("/", "/login", "/banned", "/maintenance", "/health", "/terms", "/privacy", "/error").permitAll()
                         .requestMatchers("/api/available-domains/**", "/api/me").permitAll()
                         .requestMatchers("/robots.txt", "/sitemap.xml", "/ads.txt").permitAll()
                         .requestMatchers("/naver114d2366f4787248382a17a44f17b76b.html", "/naver114d2366f4787248382a17a44f17b76b").permitAll()
@@ -72,6 +79,13 @@ public class SecurityConfig {
                         .invalidateHttpSession(true)
                         .clearAuthentication(true)
                         .deleteCookies("JSESSIONID")
+                )
+                .addFilterBefore(
+                        new MaintenanceFilter(
+                                maintenanceModeServiceProvider.getIfAvailable(),
+                                checkAdminServiceProvider.getIfAvailable()
+                        ),
+                        AuthorizationFilter.class
                 )
                 .addFilterAfter(new CsrfCookieFilter(), CsrfFilter.class)
                 .addFilterAfter(new CspHeaderFilter(extractOrigin(storageProperties.getStaticUrl())), CsrfCookieFilter.class);

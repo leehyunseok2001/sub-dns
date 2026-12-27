@@ -22,12 +22,15 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.context.support.AnnotationConfigWebApplicationContext;
 import org.springframework.web.servlet.config.annotation.EnableWebMvc;
 import top.nulldns.subdns.controller.test.TestController;
+import top.nulldns.subdns.service.domain.CheckAdminService;
+import top.nulldns.subdns.service.infra.MaintenanceModeService;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl;
@@ -112,6 +115,50 @@ class SecurityConfigTest {
                     .andExpect(status().isUnauthorized())
                     .andReturn();
             assertThat(apiResult.getRequest().getSession(false)).isNull();
+        }
+    }
+
+    @Test
+    @DisplayName("점검 ON 시 MaintenanceFilter가 AuthorizationFilter보다 먼저 동작해 보호 경로도 /maintenance·503으로 차단하고 세션을 생성하지 않는다")
+    void maintenanceModeOn_BlocksProtectedPathsBeforeAuthorizationWithoutCreatingSession() throws Exception {
+        try (AnnotationConfigWebApplicationContext context = new AnnotationConfigWebApplicationContext()) {
+            context.setServletContext(new MockServletContext());
+            context.register(MaintenanceSecurityTestConfig.class, SecurityConfig.class);
+            context.refresh();
+
+            MockMvc mockMvc = MockMvcBuilders.webAppContextSetup(context)
+                    .apply(springSecurity())
+                    .build();
+
+            MvcResult htmlResult = mockMvc.perform(get("/domains").accept(MediaType.TEXT_HTML))
+                    .andExpect(status().is3xxRedirection())
+                    .andExpect(redirectedUrl("/maintenance"))
+                    .andReturn();
+            assertThat(htmlResult.getRequest().getSession(false)).isNull();
+
+            MvcResult apiResult = mockMvc.perform(get("/api/my-domains").accept(MediaType.APPLICATION_JSON))
+                    .andExpect(status().isServiceUnavailable())
+                    .andReturn();
+            assertThat(apiResult.getRequest().getSession(false)).isNull();
+        }
+    }
+
+    @Configuration
+    @EnableWebMvc
+    static class MaintenanceSecurityTestConfig extends MinimalSecurityTestConfig {
+        @Bean
+        MaintenanceModeService maintenanceModeService() {
+            MaintenanceModeService mockService = mock(MaintenanceModeService.class);
+            when(mockService.isMaintenanceEnabled()).thenReturn(true);
+            when(mockService.getState()).thenReturn(
+                    new MaintenanceModeService.MaintenanceState(true, "점검 중", "2026-12-27T04:00")
+            );
+            return mockService;
+        }
+
+        @Bean
+        CheckAdminService checkAdminService() {
+            return mock(CheckAdminService.class);
         }
     }
 

@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -22,9 +23,13 @@ import top.nulldns.subdns.dto.AdminAuditLogDto;
 import top.nulldns.subdns.dto.AdminDomainDto;
 import top.nulldns.subdns.dto.AdminStatsOverviewDto;
 import top.nulldns.subdns.dto.AdminSyncDto;
+import top.nulldns.subdns.dto.AdminSystemDto;
 import top.nulldns.subdns.dto.AdminUserDto;
 import top.nulldns.subdns.service.domain.AdminAuditLogService;
 import top.nulldns.subdns.service.facade.AdminService;
+import top.nulldns.subdns.service.infra.MaintenanceModeService;
+import top.nulldns.subdns.service.infra.RedisBrowserAdminService;
+import top.nulldns.subdns.service.infra.RedisSessionAdminService;
 
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
@@ -40,6 +45,9 @@ import java.util.Set;
 public class AdminRestController {
     private final AdminService adminService;
     private final AdminAuditLogService adminAuditLogService;
+    private final MaintenanceModeService maintenanceModeService;
+    private final RedisSessionAdminService redisSessionAdminService;
+    private final RedisBrowserAdminService redisBrowserAdminService;
 
     /**
      * 잘못된 요청 인자 예외 시 400 응답 반환
@@ -356,6 +364,351 @@ public class AdminRestController {
         AdminSyncDto.SyncActionResult result = adminService.deleteDbOnlyRecords(request.getItems());
         recordAudit(httpRequest, "정합성 DB 삭제", summarizeSyncItems(request.getItems()),
                 "성공 " + result.getSucceeded() + "/" + result.getTotal());
+        return ResponseEntity.ok(result);
+    }
+
+    // --- 시스템 점검 및 Redis 세션 관리 ---
+
+    /**
+     * 서비스 점검 모드 상태 조회
+     */
+    @GetMapping("/system/maintenance")
+    public ResponseEntity<AdminSystemDto.MaintenanceResponse> getMaintenanceStatus() {
+        MaintenanceModeService.MaintenanceState state = maintenanceModeService.getState();
+        return ResponseEntity.ok(AdminSystemDto.MaintenanceResponse.builder()
+                .enabled(state.enabled())
+                .message(state.message())
+                .expectedEnd(state.expectedEnd())
+                .build());
+    }
+
+    /**
+     * 서비스 점검 모드 변경 및 선택적 타 세션 일괄 초기화
+     */
+    @PostMapping("/system/maintenance")
+    public ResponseEntity<AdminSystemDto.MaintenanceUpdateResponse> updateMaintenanceStatus(
+            @RequestBody AdminSystemDto.MaintenanceUpdateRequest request,
+            HttpServletRequest httpRequest) {
+        if (request == null) {
+            throw new IllegalArgumentException("요청 본문이 비어 있습니다.");
+        }
+        MaintenanceModeService.MaintenanceState state = maintenanceModeService.updateMaintenance(
+                request.isEnabled(), request.getMessage(), request.getExpectedEnd()
+        );
+        long clearedSessions = 0L;
+        if (request.isEnabled() && request.isClearOtherSessions()) {
+            HttpSession session = httpRequest.getSession(false);
+            String currentSessionId = (session != null) ? session.getId() : null;
+            clearedSessions = redisSessionAdminService.clearSessions(true, currentSessionId).getDeletedSessions();
+        }
+        String detail = state.enabled()
+                ? "점검 ON" + (clearedSessions > 0 ? " (타 세션 " + clearedSessions + "건 초기화)" : "")
+                : "점검 OFF";
+        recordAudit(httpRequest,
+                state.enabled() ? "점검 모드 활성화" : "점검 모드 해제",
+                MaintenanceModeService.REDIS_KEY,
+                detail);
+        return ResponseEntity.ok(AdminSystemDto.MaintenanceUpdateResponse.builder()
+                .enabled(state.enabled())
+                .message(state.message())
+                .expectedEnd(state.expectedEnd())
+                .clearedSessions(clearedSessions)
+                .build());
+    }
+
+    /**
+     * 현재 활성 Redis 세션 수 조회
+     */
+    @GetMapping("/system/sessions/count")
+    public ResponseEntity<AdminSystemDto.SessionCountResponse> getActiveSessionCount(HttpServletRequest httpRequest) {
+        long activeSessions = redisSessionAdminService.countActiveSessions();
+        boolean currentSessionIncluded = httpRequest.getSession(false) != null;
+        return ResponseEntity.ok(AdminSystemDto.SessionCountResponse.builder()
+                .activeSessions(activeSessions)
+                .currentSessionIncluded(currentSessionIncluded)
+                .build());
+    }
+
+    /**
+     * Redis 세션 일괄 초기화 (확인 코드 CLEAR 필수)
+     */
+    @PostMapping("/system/sessions/clear")
+    public ResponseEntity<AdminSystemDto.SessionClearResult> clearSessions(
+            @RequestBody AdminSystemDto.SessionClearRequest request,
+            HttpServletRequest httpRequest) {
+        if (request == null || !"CLEAR".equals(request.getConfirmCode())) {
+            throw new IllegalArgumentException("확인 문구(CLEAR)를 정확히 입력해야 합니다.");
+        }
+        HttpSession session = httpRequest.getSession(false);
+        String currentSessionId = (session != null) ? session.getId() : null;
+        AdminSystemDto.SessionClearResult result =
+                redisSessionAdminService.clearSessions(request.isExcludeCurrent(), currentSessionId);
+        recordAudit(httpRequest,
+                "세션 초기화",
+                request.isExcludeCurrent() ? "spring:session:sessions:* (본인 제외)" : "spring:session:* (전체)",
+                "세션 " + result.getDeletedSessions() + "건 / 키 " + result.getDeletedKeys() + "건 삭제");
+        return ResponseEntity.ok(result);
+    }
+
+    // --- Redis 브라우저 조회 및 관리 ---
+
+    /**
+     * Redis 서버 요약(DBSIZE, 메모리, 영속성 정책) 조회
+     */
+    @GetMapping("/redis/summary")
+    public ResponseEntity<AdminSystemDto.RedisSummaryResponse> getRedisSummary() {
+        return ResponseEntity.ok(redisBrowserAdminService.getSummary());
+    }
+
+    /**
+     * Redis 키 Stateless SCAN 커서 페이징 조회
+     */
+    @GetMapping("/redis/keys")
+    public ResponseEntity<AdminSystemDto.RedisScanResponse> scanRedisKeys(
+            @RequestParam(defaultValue = "*") String pattern,
+            @RequestParam(defaultValue = "0") String cursor,
+            @RequestParam(defaultValue = "50") int count) {
+        return ResponseEntity.ok(redisBrowserAdminService.scanKeys(pattern, cursor, count));
+    }
+
+    /**
+     * Redis 단건 키 상세 조회 (키 특수문자 보호를 위해 RequestParam 사용)
+     */
+    @GetMapping("/redis/key")
+    public ResponseEntity<AdminSystemDto.RedisKeyDetailResponse> getRedisKeyDetail(@RequestParam String key) {
+        return ResponseEntity.ok(redisBrowserAdminService.getKeyDetail(key));
+    }
+
+    /**
+     * Redis 신규 키 생성
+     */
+    @PostMapping("/redis/key")
+    public ResponseEntity<AdminSystemDto.CreateKeyResponse> createRedisKey(
+            @RequestBody AdminSystemDto.CreateKeyRequest request,
+            HttpServletRequest httpRequest) {
+        AdminSystemDto.CreateKeyResponse result = redisBrowserAdminService.createKey(request);
+        recordAudit(httpRequest, "Redis 키 생성", result.getKey(), "타입: " + result.getType());
+        return ResponseEntity.ok(result);
+    }
+
+    /**
+     * Redis 키 삭제 (UNLINK)
+     */
+    @PostMapping("/redis/key/delete")
+    public ResponseEntity<AdminSystemDto.DeleteKeyResponse> deleteRedisKey(
+            @RequestBody AdminSystemDto.KeyOnlyRequest request,
+            HttpServletRequest httpRequest) {
+        String key = (request != null) ? request.getKey() : null;
+        AdminSystemDto.DeleteKeyResponse result = redisBrowserAdminService.deleteKey(key);
+        recordAudit(httpRequest, "Redis 키 삭제", key, result.isDeleted() ? "UNLINK 완료" : "대상 없음");
+        return ResponseEntity.ok(result);
+    }
+
+    /**
+     * Redis STRING 값 수정 (KEEPTTL)
+     */
+    @PutMapping("/redis/key/string")
+    public ResponseEntity<Void> updateRedisString(
+            @RequestBody AdminSystemDto.UpdateStringRequest request,
+            HttpServletRequest httpRequest) {
+        if (request == null) {
+            throw new IllegalArgumentException("요청 본문이 비어 있습니다.");
+        }
+        redisBrowserAdminService.updateString(request.getKey(), request.getValue());
+        recordAudit(httpRequest, "Redis STRING 수정", request.getKey(), "SET KEEPTTL");
+        return ResponseEntity.ok().build();
+    }
+
+    /**
+     * Redis HASH 필드 추가/수정 (HSET)
+     */
+    @PostMapping("/redis/key/hash")
+    public ResponseEntity<Void> putRedisHashField(
+            @RequestBody AdminSystemDto.HashPutRequest request,
+            HttpServletRequest httpRequest) {
+        if (request == null) {
+            throw new IllegalArgumentException("요청 본문이 비어 있습니다.");
+        }
+        redisBrowserAdminService.putHashField(request.getKey(), request.getField(), request.getValue());
+        recordAudit(httpRequest, "Redis HASH 수정", request.getKey(), "HSET " + request.getField());
+        return ResponseEntity.ok().build();
+    }
+
+    /**
+     * Redis HASH 필드 삭제 (HDEL)
+     */
+    @PostMapping("/redis/key/hash/delete")
+    public ResponseEntity<AdminSystemDto.KeyDeletedResponse> deleteRedisHashField(
+            @RequestBody AdminSystemDto.HashDeleteRequest request,
+            HttpServletRequest httpRequest) {
+        if (request == null) {
+            throw new IllegalArgumentException("요청 본문이 비어 있습니다.");
+        }
+        AdminSystemDto.KeyDeletedResponse result =
+                redisBrowserAdminService.deleteHashField(request.getKey(), request.getField());
+        recordAudit(httpRequest, "Redis HASH 필드 삭제", request.getKey(),
+                "HDEL " + request.getField() + (result.isKeyDeleted() ? " (키 자동 삭제)" : ""));
+        return ResponseEntity.ok(result);
+    }
+
+    /**
+     * Redis SET 멤버 추가 (SADD)
+     */
+    @PostMapping("/redis/key/set")
+    public ResponseEntity<Void> addRedisSetMember(
+            @RequestBody AdminSystemDto.SetMemberRequest request,
+            HttpServletRequest httpRequest) {
+        if (request == null) {
+            throw new IllegalArgumentException("요청 본문이 비어 있습니다.");
+        }
+        redisBrowserAdminService.addSetMember(request.getKey(), request.getMember());
+        recordAudit(httpRequest, "Redis SET 추가", request.getKey(), "SADD");
+        return ResponseEntity.ok().build();
+    }
+
+    /**
+     * Redis SET 멤버 삭제 (SREM)
+     */
+    @PostMapping("/redis/key/set/delete")
+    public ResponseEntity<AdminSystemDto.KeyDeletedResponse> removeRedisSetMember(
+            @RequestBody AdminSystemDto.SetMemberRequest request,
+            HttpServletRequest httpRequest) {
+        if (request == null) {
+            throw new IllegalArgumentException("요청 본문이 비어 있습니다.");
+        }
+        AdminSystemDto.KeyDeletedResponse result =
+                redisBrowserAdminService.removeSetMember(request.getKey(), request.getMember());
+        recordAudit(httpRequest, "Redis SET 삭제", request.getKey(),
+                "SREM" + (result.isKeyDeleted() ? " (키 자동 삭제)" : ""));
+        return ResponseEntity.ok(result);
+    }
+
+    /**
+     * Redis LIST 항목 추가 (LPUSH/RPUSH)
+     */
+    @PostMapping("/redis/key/list/push")
+    public ResponseEntity<Void> pushRedisListItem(
+            @RequestBody AdminSystemDto.ListPushRequest request,
+            HttpServletRequest httpRequest) {
+        if (request == null) {
+            throw new IllegalArgumentException("요청 본문이 비어 있습니다.");
+        }
+        redisBrowserAdminService.pushListItem(request.getKey(), request.getValue(), request.getDirection());
+        recordAudit(httpRequest, "Redis LIST 추가", request.getKey(), "PUSH (" + request.getDirection() + ")");
+        return ResponseEntity.ok().build();
+    }
+
+    /**
+     * Redis LIST 항목 꺼내기 (LPOP/RPOP)
+     */
+    @PostMapping("/redis/key/list/pop")
+    public ResponseEntity<AdminSystemDto.ListPopResponse> popRedisListItem(
+            @RequestBody AdminSystemDto.ListPopRequest request,
+            HttpServletRequest httpRequest) {
+        if (request == null) {
+            throw new IllegalArgumentException("요청 본문이 비어 있습니다.");
+        }
+        AdminSystemDto.ListPopResponse result =
+                redisBrowserAdminService.popListItem(request.getKey(), request.getDirection());
+        recordAudit(httpRequest, "Redis LIST POP", request.getKey(),
+                "POP (" + request.getDirection() + ")" + (result.isKeyDeleted() ? " (키 자동 삭제)" : ""));
+        return ResponseEntity.ok(result);
+    }
+
+    /**
+     * Redis LIST 인덱스 값 수정 (LSET)
+     */
+    @PutMapping("/redis/key/list/set")
+    public ResponseEntity<Void> setRedisListItem(
+            @RequestBody AdminSystemDto.ListSetRequest request,
+            HttpServletRequest httpRequest) {
+        if (request == null) {
+            throw new IllegalArgumentException("요청 본문이 비어 있습니다.");
+        }
+        redisBrowserAdminService.setListItem(request.getKey(), request.getIndex(), request.getValue());
+        recordAudit(httpRequest, "Redis LIST 수정", request.getKey(), "LSET index=" + request.getIndex());
+        return ResponseEntity.ok().build();
+    }
+
+    /**
+     * Redis LIST 값 삭제 (LREM count=1)
+     */
+    @PostMapping("/redis/key/list/remove")
+    public ResponseEntity<AdminSystemDto.ListRemoveResponse> removeRedisListItem(
+            @RequestBody AdminSystemDto.ListRemoveRequest request,
+            HttpServletRequest httpRequest) {
+        if (request == null) {
+            throw new IllegalArgumentException("요청 본문이 비어 있습니다.");
+        }
+        AdminSystemDto.ListRemoveResponse result =
+                redisBrowserAdminService.removeListItem(request.getKey(), request.getValue());
+        recordAudit(httpRequest, "Redis LIST 삭제", request.getKey(),
+                "LREM " + result.getRemovedCount() + "건" + (result.isKeyDeleted() ? " (키 자동 삭제)" : ""));
+        return ResponseEntity.ok(result);
+    }
+
+    /**
+     * Redis ZSET 멤버 추가/점수 수정 (ZADD)
+     */
+    @PostMapping("/redis/key/zset")
+    public ResponseEntity<Void> putRedisZsetMember(
+            @RequestBody AdminSystemDto.ZSetPutRequest request,
+            HttpServletRequest httpRequest) {
+        if (request == null) {
+            throw new IllegalArgumentException("요청 본문이 비어 있습니다.");
+        }
+        redisBrowserAdminService.putZsetMember(request.getKey(), request.getMember(), request.getScore());
+        recordAudit(httpRequest, "Redis ZSET 수정", request.getKey(),
+                "ZADD " + request.getMember() + " (" + request.getScore() + ")");
+        return ResponseEntity.ok().build();
+    }
+
+    /**
+     * Redis ZSET 멤버 삭제 (ZREM)
+     */
+    @PostMapping("/redis/key/zset/delete")
+    public ResponseEntity<AdminSystemDto.KeyDeletedResponse> removeRedisZsetMember(
+            @RequestBody AdminSystemDto.ZSetDeleteRequest request,
+            HttpServletRequest httpRequest) {
+        if (request == null) {
+            throw new IllegalArgumentException("요청 본문이 비어 있습니다.");
+        }
+        AdminSystemDto.KeyDeletedResponse result =
+                redisBrowserAdminService.removeZsetMember(request.getKey(), request.getMember());
+        recordAudit(httpRequest, "Redis ZSET 삭제", request.getKey(),
+                "ZREM " + request.getMember() + (result.isKeyDeleted() ? " (키 자동 삭제)" : ""));
+        return ResponseEntity.ok(result);
+    }
+
+    /**
+     * Redis 키 TTL 변경 (EXPIRE / PERSIST)
+     */
+    @PutMapping("/redis/key/ttl")
+    public ResponseEntity<Void> updateRedisKeyTtl(
+            @RequestBody AdminSystemDto.UpdateTtlRequest request,
+            HttpServletRequest httpRequest) {
+        if (request == null) {
+            throw new IllegalArgumentException("요청 본문이 비어 있습니다.");
+        }
+        redisBrowserAdminService.updateTtl(request.getKey(), request.getTtl());
+        recordAudit(httpRequest, "Redis TTL 변경", request.getKey(),
+                request.getTtl() == -1L ? "PERSIST (영구)" : "EXPIRE " + request.getTtl() + "초");
+        return ResponseEntity.ok().build();
+    }
+
+    /**
+     * Redis 키 이름 변경 (RENAMENX)
+     */
+    @PutMapping("/redis/key/rename")
+    public ResponseEntity<AdminSystemDto.RenameKeyResponse> renameRedisKey(
+            @RequestBody AdminSystemDto.RenameKeyRequest request,
+            HttpServletRequest httpRequest) {
+        if (request == null) {
+            throw new IllegalArgumentException("요청 본문이 비어 있습니다.");
+        }
+        AdminSystemDto.RenameKeyResponse result =
+                redisBrowserAdminService.renameKey(request.getKey(), request.getNewKey());
+        recordAudit(httpRequest, "Redis 키 이름 변경", request.getKey(), "→ " + result.getKey());
         return ResponseEntity.ok(result);
     }
 

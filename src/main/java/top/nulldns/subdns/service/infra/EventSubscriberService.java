@@ -15,6 +15,7 @@ public class EventSubscriberService {
     private final CheckAdminService checkAdminService;
     private final ExpirationDomainDateService expirationDomainDateService;
     private final PDNSService pdnsService;
+    private final MaintenanceModeService maintenanceModeService;
     private final InstanceIdProvider instanceIdProvider;
 
     /**
@@ -40,6 +41,8 @@ public class EventSubscriberService {
             pdnsService.refreshZones(false);
         } else if (eventType.equals(Event.REFRESH_DOMAIN_MAX_DATES.name())) {
             expirationDomainDateService.refreshMaxDomainDates(false);
+        } else if (eventType.equals(Event.REFRESH_MAINTENANCE.name())) {
+            maintenanceModeService.refreshMaintenance(false);
         } else {
             log.error("알 수 없는 이벤트 발생: {}", message);
         }

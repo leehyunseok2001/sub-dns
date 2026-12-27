@@ -9,7 +9,25 @@ const AdminApp = (() => {
         expandedDomainId: null,
         currentDomains: [],
         lastSyncItems: [],
-        zones: []
+        zones: [],
+        maint: {
+            enabled: false,
+            message: '',
+            expectedEnd: ''
+        },
+        clearMode: 'excludeCurrent',
+        redis: {
+            pattern: '*',
+            cursor: '0',
+            nextCursor: '0',
+            finished: true,
+            typeFilter: 'ALL',
+            scanCount: 50,
+            items: [],
+            expandedKey: null,
+            detailCache: {},
+            newKeyType: 'STRING'
+        }
     };
 
     let loadingCount = 0;
@@ -198,12 +216,20 @@ const AdminApp = (() => {
         });
         document.addEventListener('keydown', e => {
             if (e.key === 'Escape') {
+                const redisModal = document.getElementById('redisAddModal');
+                if (redisModal && !redisModal.classList.contains('hidden')) {
+                    closeRedisAddModal();
+                    return;
+                }
                 const overlay = document.getElementById('adminModalOverlay');
                 if (overlay && !overlay.classList.contains('hidden')) {
                     closeModal();
                 }
             }
         });
+
+        bindSystemTabEvents();
+        bindRedisTabEvents();
     }
 
     // --- 공통 유틸리티 ---
@@ -506,7 +532,7 @@ const AdminApp = (() => {
     // --- 탭 전환 ---
     function showTab(tabName) {
         state.activeTab = tabName;
-        const tabIds = ['stats', 'users', 'domains', 'zones', 'sync'];
+        const tabIds = ['stats', 'users', 'domains', 'zones', 'sync', 'system', 'redis'];
         tabIds.forEach(t => {
             document.getElementById(`${t}Tab`)?.classList.toggle('hidden', t !== tabName);
         });
@@ -528,6 +554,13 @@ const AdminApp = (() => {
             const syncList = document.getElementById('syncList');
             if (state.lastSyncItems.length === 0 && syncList && syncList.childElementCount === 0) {
                 setEmptyMessage(syncList, '"정합성 점검 실행" 버튼을 눌러 PowerDNS와 운영 DB를 비교하세요.');
+            }
+        } else if (tabName === 'system') {
+            loadSystemTab();
+        } else if (tabName === 'redis') {
+            loadRedisSummary();
+            if (state.redis.items.length === 0) {
+                runRedisScan(false);
             }
         }
     }
@@ -1783,6 +1816,1170 @@ const AdminApp = (() => {
                 } catch (e) {}
             }
         });
+    }
+
+    // --- 탭 6: 시스템 관리 (서비스 점검 모드 · Redis 세션 초기화) ---
+    function bindSystemTabEvents() {
+        document.getElementById('sysMaintToggleBtn')?.addEventListener('click', promptToggleMaintenance);
+        document.getElementById('sysMaintSaveTextBtn')?.addEventListener('click', saveMaintenanceText);
+        document.getElementById('sysMaintClearEndBtn')?.addEventListener('click', () => {
+            setInputValue('sysMaintExpectedEnd', '');
+        });
+        document.getElementById('sysGoRedisBtn')?.addEventListener('click', () => showTab('redis'));
+        document.getElementById('sysRefreshSessionsBtn')?.addEventListener('click', loadSessionCount);
+        document.getElementById('sysClearSessionBtn')?.addEventListener('click', promptClearSessions);
+
+        document.querySelectorAll('#sysClearModeBtns button[data-clear-mode]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                state.clearMode = btn.dataset.clearMode || 'excludeCurrent';
+                document.querySelectorAll('#sysClearModeBtns button').forEach(b => {
+                    b.classList.toggle('active', b === btn);
+                });
+                const desc = state.clearMode === 'excludeCurrent'
+                    ? '내 세션을 유지한 채 나머지 세션을 모두 삭제합니다. (역직렬화 없이 키 단위로 삭제)'
+                    : '관리자 본인 세션을 포함한 모든 Redis 세션을 삭제합니다. 실행 후 즉시 로그아웃됩니다.';
+                setText('sysClearModeDesc', desc);
+            });
+        });
+    }
+
+    async function loadSystemTab() {
+        await Promise.allSettled([
+            loadMaintenanceStatus(),
+            loadSessionCount(),
+            loadSystemAuditLogs()
+        ]);
+    }
+
+    async function loadMaintenanceStatus() {
+        try {
+            const data = await apiFetch('/admin/system/maintenance');
+            if (!data) return;
+            state.maint.enabled = Boolean(data.enabled);
+            state.maint.message = data.message || '';
+            state.maint.expectedEnd = data.expectedEnd || '';
+            renderMaintenanceStatus();
+        } catch (e) {}
+    }
+
+    function renderMaintenanceStatus() {
+        const isMaint = Boolean(state.maint.enabled);
+        const statusEl = document.getElementById('sysStatusVal');
+        if (statusEl) {
+            statusEl.textContent = isMaint ? '점검 중' : '정상';
+            statusEl.classList.toggle('sys-status-maint', isMaint);
+            statusEl.classList.toggle('sys-status-ok', !isMaint);
+        }
+        setText('sysStatusSub', isMaint ? '관리자 계정만 로그인 허용' : '전체 사용자 접근 허용');
+
+        const badge = document.getElementById('sysMaintBadge');
+        if (badge) {
+            badge.textContent = isMaint ? '점검 중' : '정상 운영 중';
+            badge.className = isMaint ? 'admin-pill admin-pill-warn' : 'admin-pill admin-pill-ok';
+        }
+
+        const toggleBtn = document.getElementById('sysMaintToggleBtn');
+        if (toggleBtn) {
+            toggleBtn.textContent = isMaint ? '점검 모드 끄기' : '점검 모드 켜기';
+        }
+
+        const clearWrap = document.getElementById('sysClearUsersWrap');
+        if (clearWrap) {
+            clearWrap.classList.toggle('hidden', isMaint);
+        }
+
+        setInputValue('sysMaintMessage', state.maint.message);
+        setInputValue('sysMaintExpectedEnd', state.maint.expectedEnd);
+    }
+
+    function promptToggleMaintenance() {
+        const nextEnabled = !state.maint.enabled;
+        const message = (document.getElementById('sysMaintMessage')?.value || '').trim();
+        const expectedEnd = (document.getElementById('sysMaintExpectedEnd')?.value || '').trim();
+        const clearOther = nextEnabled && Boolean(document.getElementById('sysClearUsersOnMaint')?.checked);
+
+        const summaryLines = nextEnabled
+            ? [
+                '서비스 상태: 정상 → 점검 중',
+                '관리자 외 모든 요청은 점검 안내 페이지(/maintenance) 또는 503 JSON으로 차단됩니다.',
+                clearOther ? '추가 작업: 내 세션을 제외한 기존 Redis 세션을 함께 초기화합니다.' : '기존 세션은 유지됩니다.'
+            ]
+            : [
+                '서비스 상태: 점검 중 → 정상',
+                '전체 사용자 접근이 즉시 복구됩니다.'
+            ];
+
+        openWriteConfirmModal({
+            title: nextEnabled ? '서비스 점검 모드 켜기' : '서비스 점검 모드 끄기',
+            danger: nextEnabled,
+            summaryLines,
+            confirmText: nextEnabled ? '점검 시작' : '점검 종료',
+            onConfirm: async () => {
+                try {
+                    const res = await apiFetch('/admin/system/maintenance', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            enabled: nextEnabled,
+                            message,
+                            expectedEnd: expectedEnd || null,
+                            clearOtherSessions: clearOther
+                        })
+                    });
+                    if (res) {
+                        state.maint.enabled = Boolean(res.enabled);
+                        state.maint.message = res.message || '';
+                        state.maint.expectedEnd = res.expectedEnd || '';
+                        renderMaintenanceStatus();
+                        const cleared = Number(res.clearedSessions || 0);
+                        const suffix = cleared > 0 ? ` (다른 세션 ${cleared}건 초기화)` : '';
+                        showToast((nextEnabled ? '서비스 점검 모드를 켰습니다.' : '서비스 점검 모드를 껐습니다.') + suffix);
+                    }
+                    const clearCheck = document.getElementById('sysClearUsersOnMaint');
+                    if (clearCheck) clearCheck.checked = false;
+                    loadSessionCount();
+                    loadSystemAuditLogs();
+                } catch (e) {}
+            }
+        });
+    }
+
+    async function saveMaintenanceText() {
+        const message = (document.getElementById('sysMaintMessage')?.value || '').trim();
+        const expectedEnd = (document.getElementById('sysMaintExpectedEnd')?.value || '').trim();
+        try {
+            const res = await apiFetch('/admin/system/maintenance', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    enabled: state.maint.enabled,
+                    message,
+                    expectedEnd: expectedEnd || null,
+                    clearOtherSessions: false
+                })
+            });
+            if (res) {
+                state.maint.enabled = Boolean(res.enabled);
+                state.maint.message = res.message || '';
+                state.maint.expectedEnd = res.expectedEnd || '';
+                renderMaintenanceStatus();
+                showToast('점검 안내 문구 및 예상 종료 시각을 저장했습니다.');
+            }
+            loadSystemAuditLogs();
+        } catch (e) {}
+    }
+
+    async function loadSessionCount() {
+        try {
+            const data = await apiFetch('/admin/system/sessions/count');
+            if (!data) return;
+            const count = Number(data.activeSessions ?? 0);
+            setText('sysSessionVal', String(count));
+            setText('sysSessPill', `활성 ${count}건`);
+            setText(
+                'sysSessionSub',
+                data.currentSessionIncluded ? '내 세션 포함 (Redis 저장 기준)' : 'Redis 저장 기준'
+            );
+        } catch (e) {}
+    }
+
+    function promptClearSessions() {
+        const confirmCode = (document.getElementById('sysClearConfirmInput')?.value || '').trim();
+        if (confirmCode !== 'CLEAR') {
+            showToast("초기화를 실행하려면 확인란에 정확히 'CLEAR'를 입력하세요.", true);
+            document.getElementById('sysClearConfirmInput')?.focus();
+            return;
+        }
+        const excludeCurrent = state.clearMode === 'excludeCurrent';
+        openWriteConfirmModal({
+            title: excludeCurrent ? '다른 Redis 세션 초기화 확인' : '전체 Redis 세션 초기화 확인',
+            danger: true,
+            summaryLines: excludeCurrent
+                ? [
+                    '범위: 현재 관리자 세션을 제외한 나머지 모든 Redis 세션',
+                    '분산 락·방문자 통계·시스템 설정 키는 유지됩니다.'
+                ]
+                : [
+                    '범위: 관리자 본인 세션을 포함한 전체 spring:session:* 키',
+                    '실행 즉시 본인 계정도 로그아웃되며 로그인 페이지로 이동합니다.'
+                ],
+            confirmText: '세션 초기화 실행',
+            onConfirm: async () => {
+                try {
+                    const res = await apiFetch('/admin/system/sessions/clear', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ excludeCurrent, confirmCode })
+                    });
+                    setInputValue('sysClearConfirmInput', '');
+                    if (!excludeCurrent) {
+                        showToast('전체 세션을 초기화했습니다. 로그인 페이지로 이동합니다.');
+                        setTimeout(() => {
+                            window.location.href = '/login';
+                        }, 1200);
+                        return;
+                    }
+                    const deleted = Number(res?.deletedSessions ?? 0);
+                    showToast(`다른 세션 ${deleted}건을 초기화했습니다. (내 세션 유지)`);
+                    loadSessionCount();
+                    loadSystemAuditLogs();
+                } catch (e) {}
+            }
+        });
+    }
+
+    async function loadSystemAuditLogs() {
+        const tbody = document.getElementById('sysAuditLogBody');
+        if (!tbody) return;
+        try {
+            const logs = await apiFetch('/admin/audit-logs?limit=20');
+            const list = Array.isArray(logs) ? logs : [];
+            if (list.length === 0) {
+                const tr = document.createElement('tr');
+                const td = createEl('td', 'admin-audit-empty', '최근 관리자 작업 이력이 없습니다.');
+                td.colSpan = 5;
+                tr.appendChild(td);
+                tbody.replaceChildren(tr);
+                return;
+            }
+            const frag = document.createDocumentFragment();
+            list.forEach(log => {
+                const tr = document.createElement('tr');
+                tr.appendChild(createEl('td', '', formatDateTime(log.createdAt)));
+                tr.appendChild(createEl('td', '', log.adminLabel || (log.adminUserId ? `ID:${log.adminUserId}` : '-')));
+                tr.appendChild(createEl('td', '', log.actionType || '-'));
+                tr.appendChild(createEl('td', 'word-break-all', log.target || '-'));
+                tr.appendChild(createEl('td', 'word-break-all', log.detail || '-'));
+                frag.appendChild(tr);
+            });
+            tbody.replaceChildren(frag);
+        } catch (e) {}
+    }
+
+    // --- 탭 7: Redis 관리 (키 탐색 · 편집) ---
+    function bindRedisTabEvents() {
+        document.querySelectorAll('#redisQuickTabs .admin-quick-tab[data-redis-pattern]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const pattern = btn.dataset.redisPattern || '*';
+                state.redis.pattern = pattern;
+                setInputValue('redisQuery', pattern);
+                document.querySelectorAll('#redisQuickTabs .admin-quick-tab').forEach(b => {
+                    b.classList.toggle('active', b === btn);
+                });
+                runRedisScan(false);
+            });
+        });
+
+        document.getElementById('redisScanBtn')?.addEventListener('click', () => {
+            state.redis.pattern = (document.getElementById('redisQuery')?.value || '*').trim() || '*';
+            runRedisScan(false);
+        });
+        document.getElementById('redisQuery')?.addEventListener('keydown', e => {
+            if (e.key === 'Enter') {
+                state.redis.pattern = (e.target.value || '*').trim() || '*';
+                runRedisScan(false);
+            }
+        });
+        document.getElementById('redisTypeFilter')?.addEventListener('change', e => {
+            state.redis.typeFilter = e.target.value || 'ALL';
+            renderRedisTable();
+        });
+        document.getElementById('redisScanCount')?.addEventListener('change', e => {
+            state.redis.scanCount = parseInt(e.target.value, 10) || 50;
+            runRedisScan(false);
+        });
+        document.getElementById('redisLoadMoreBtn')?.addEventListener('click', () => {
+            if (!state.redis.finished) {
+                runRedisScan(true);
+            }
+        });
+
+        // + 키 추가 모달
+        document.getElementById('redisOpenAddBtn')?.addEventListener('click', openRedisAddModal);
+        document.getElementById('redisAddCancelBtn')?.addEventListener('click', closeRedisAddModal);
+        document.getElementById('redisAddModal')?.addEventListener('click', e => {
+            if (e.target && e.target.id === 'redisAddModal') closeRedisAddModal();
+        });
+        document.querySelectorAll('#redisNewTypeBtns button[data-new-type]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                state.redis.newKeyType = btn.dataset.newType || 'STRING';
+                document.querySelectorAll('#redisNewTypeBtns button').forEach(b => {
+                    b.classList.toggle('active', b === btn);
+                });
+                syncRedisAddTypeFields();
+            });
+        });
+        document.querySelectorAll('#redisAddModal button[data-new-ttl]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                setInputValue('redisNewTtl', btn.dataset.newTtl || '-1');
+            });
+        });
+        document.getElementById('redisAddConfirmBtn')?.addEventListener('click', submitRedisAddModal);
+    }
+
+    function formatBytes(bytes) {
+        if (bytes === null || bytes === undefined || Number.isNaN(Number(bytes))) return '-';
+        const b = Number(bytes);
+        if (b < 1024) return `${b} B`;
+        if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
+        return `${(b / (1024 * 1024)).toFixed(2)} MB`;
+    }
+
+    function formatTtl(ttl) {
+        const n = Number(ttl);
+        if (Number.isNaN(n) || n === -1) return '영구 (-1)';
+        if (n === -2) return '만료됨';
+        if (n < 60) return `${n}s`;
+        if (n < 3600) return `${Math.floor(n / 60)}m ${n % 60}s`;
+        if (n < 86400) return `${Math.floor(n / 3600)}h ${Math.floor((n % 3600) / 60)}m`;
+        return `${Math.floor(n / 86400)}d ${Math.floor((n % 86400) / 3600)}h`;
+    }
+
+    async function loadRedisSummary() {
+        try {
+            const data = await apiFetch('/admin/redis/summary');
+            if (!data) return;
+            setText('redisStatDbSize', Number(data.dbSize ?? 0).toLocaleString());
+            setText('redisStatMemory', data.usedMemoryHuman || '-');
+            const maxMem = data.maxMemoryHuman && data.maxMemoryBytes > 0
+                ? `maxmemory ${data.maxMemoryHuman} (${Number(data.usedRatioPercent ?? 0).toFixed(1)}%)`
+                : 'maxmemory 제한 없음';
+            setText('redisStatMemorySub', maxMem);
+            setText('redisStatPolicy', data.maxMemoryPolicy || '-');
+            const rdbRaw = typeof data.rdbSave === 'string' ? data.rdbSave.trim() : '';
+            const rdbLabel = (rdbRaw === '' || rdbRaw === '""' || rdbRaw === '비활성')
+                ? 'RDB off'
+                : (rdbRaw === '확인 불가' ? 'RDB 확인 불가' : 'RDB on');
+            const aofRaw = typeof data.aofEnabled === 'string' ? data.aofEnabled.trim().toLowerCase() : '';
+            const aofLabel = (aofRaw === '' || aofRaw === '확인 불가')
+                ? 'AOF 확인 불가'
+                : (aofRaw === 'yes' ? 'AOF on' : (aofRaw === 'no' ? 'AOF off' : `AOF ${data.aofEnabled}`));
+            setText('redisStatPersist', `${rdbLabel} · ${aofLabel}`);
+        } catch (e) {}
+    }
+
+    async function runRedisScan(append) {
+        const cursor = append ? state.redis.nextCursor : '0';
+        const pattern = state.redis.pattern || '*';
+        const count = state.redis.scanCount || 50;
+
+        if (!append) {
+            state.redis.items = [];
+            state.redis.expandedKey = null;
+            state.redis.detailCache = {};
+        }
+
+        try {
+            const params = new URLSearchParams({
+                pattern,
+                cursor: String(cursor),
+                count: String(count)
+            });
+            const data = await apiFetch(`/admin/redis/keys?${params.toString()}`);
+            if (!data) return;
+            const incoming = Array.isArray(data.items) ? data.items : [];
+            if (append) {
+                const existingKeys = new Set(state.redis.items.map(i => i.key));
+                incoming.forEach(item => {
+                    if (!existingKeys.has(item.key)) {
+                        state.redis.items.push(item);
+                    }
+                });
+            } else {
+                state.redis.items = incoming;
+            }
+            state.redis.cursor = data.cursor || '0';
+            state.redis.nextCursor = data.nextCursor || '0';
+            state.redis.finished = Boolean(data.finished);
+
+            setText('redisStatLoaded', String(state.redis.items.length));
+            setText('redisStatCursor', state.redis.finished ? 'SCAN 완료 (cursor=0)' : `SCAN cursor=${state.redis.nextCursor}`);
+            document.getElementById('redisLoadMoreBtn')?.classList.toggle('hidden', state.redis.finished);
+            renderRedisTable();
+        } catch (e) {
+            const tbody = document.getElementById('redisTableBody');
+            if (tbody && !append) {
+                const tr = document.createElement('tr');
+                const td = createEl('td', 'redis-empty-cell', 'Redis 키 스캔에 실패했습니다.');
+                td.colSpan = 5;
+                tr.appendChild(td);
+                tbody.replaceChildren(tr);
+            }
+        }
+    }
+
+    function renderRedisTable() {
+        const tbody = document.getElementById('redisTableBody');
+        if (!tbody) return;
+
+        const filter = state.redis.typeFilter || 'ALL';
+        const filtered = filter === 'ALL'
+            ? state.redis.items
+            : state.redis.items.filter(i => i.type === filter);
+
+        setText(
+            'redisResultSummary',
+            `스캔 로드 ${state.redis.items.length}건 · 표시 ${filtered.length}건${state.redis.finished ? ' (스캔 완료)' : ''}`
+        );
+
+        if (filtered.length === 0) {
+            const tr = document.createElement('tr');
+            const td = createEl('td', 'redis-empty-cell', '현재 스캔 조건에 일치하는 Redis 키가 없습니다.');
+            td.colSpan = 5;
+            tr.appendChild(td);
+            tbody.replaceChildren(tr);
+            return;
+        }
+
+        const frag = document.createDocumentFragment();
+        filtered.forEach(item => {
+            const isExpanded = state.redis.expandedKey === item.key;
+            const tr = createEl('tr', isExpanded ? 'admin-dom-row expanded' : 'admin-dom-row');
+            tr.addEventListener('click', () => toggleRedisDetail(item.key));
+
+            const tdKey = document.createElement('td');
+            const keySpan = createEl('div', 'redis-key-name', item.key);
+            tdKey.appendChild(keySpan);
+            if (item.protectedKey) {
+                const sub = createEl('div', 'admin-sub-text', item.readOnly ? '시스템 보호 · 읽기 전용' : '시스템 보호 키');
+                tdKey.appendChild(sub);
+            }
+
+            const tdType = document.createElement('td');
+            tdType.appendChild(createEl('span', 'admin-type-tag', item.type || '?'));
+
+            const tdPrev = document.createElement('td');
+            tdPrev.appendChild(createEl('div', 'redis-val-preview', item.preview || ''));
+
+            const tdTtl = document.createElement('td');
+            tdTtl.className = 'admin-date-cell';
+            tdTtl.textContent = formatTtl(item.ttl);
+
+            const tdManage = createEl('td', 'redis-td-right');
+            const delBtn = createEl('button', 'admin-btn admin-btn-danger', '삭제');
+            delBtn.type = 'button';
+            delBtn.addEventListener('click', e => {
+                e.stopPropagation();
+                promptDeleteRedisKey(item.key);
+            });
+            tdManage.appendChild(delBtn);
+
+            tr.append(tdKey, tdType, tdPrev, tdTtl, tdManage);
+            frag.appendChild(tr);
+
+            if (isExpanded) {
+                const detail = state.redis.detailCache[item.key];
+                frag.appendChild(renderRedisDetailRow(item, detail));
+            }
+        });
+        tbody.replaceChildren(frag);
+    }
+
+    async function toggleRedisDetail(key) {
+        if (state.redis.expandedKey === key) {
+            state.redis.expandedKey = null;
+            renderRedisTable();
+            return;
+        }
+        state.redis.expandedKey = key;
+        renderRedisTable();
+        await loadRedisKeyDetail(key);
+    }
+
+    async function loadRedisKeyDetail(key) {
+        try {
+            const detail = await apiFetch(`/admin/redis/key?key=${encodeURIComponent(key)}`);
+            if (!detail) return;
+            state.redis.detailCache[key] = detail;
+            const idx = state.redis.items.findIndex(i => i.key === key);
+            if (idx >= 0) {
+                state.redis.items[idx].ttl = detail.ttl;
+                state.redis.items[idx].type = detail.type;
+                state.redis.items[idx].protectedKey = Boolean(detail.protectedKey);
+                state.redis.items[idx].readOnly = Boolean(detail.readOnly);
+            }
+            renderRedisTable();
+        } catch (e) {
+            state.redis.expandedKey = null;
+            renderRedisTable();
+        }
+    }
+
+    function removeRedisKeyFromState(key, noticeMsg) {
+        state.redis.items = state.redis.items.filter(i => i.key !== key);
+        delete state.redis.detailCache[key];
+        if (state.redis.expandedKey === key) {
+            state.redis.expandedKey = null;
+        }
+        setText('redisStatLoaded', String(state.redis.items.length));
+        if (noticeMsg) showToast(noticeMsg);
+        renderRedisTable();
+        loadRedisSummary();
+        if (key === 'system:maintenance') {
+            loadMaintenanceStatus();
+        }
+    }
+
+    function handleRedisKeyMutated(key, keyDeleted, deletedMsg, okMsg) {
+        if (keyDeleted) {
+            removeRedisKeyFromState(key, deletedMsg);
+            return;
+        }
+        if (okMsg) showToast(okMsg);
+        if (key === 'system:maintenance') {
+            loadMaintenanceStatus();
+        }
+        loadRedisKeyDetail(key);
+    }
+
+    function renderRedisDetailRow(item, detail) {
+        const tr = createEl('tr', 'admin-detail-row');
+        const td = document.createElement('td');
+        td.colSpan = 5;
+
+        if (!detail) {
+            const box = createEl('div', 'admin-empty-box', '상세 정보를 불러오는 중...');
+            td.appendChild(box);
+            tr.appendChild(td);
+            return tr;
+        }
+
+        const panel = createEl('div', 'admin-detail-panel');
+        const left = document.createElement('div');
+        const readOnly = Boolean(detail.readOnly);
+
+        if (detail.truncated) {
+            left.appendChild(createEl(
+                'div',
+                'redis-trunc-note',
+                `상위 200건만 표시됨 (전체 ${Number(detail.totalLength ?? 0).toLocaleString()}건)`
+            ));
+        }
+
+        if (detail.type === 'STRING') {
+            left.appendChild(createEl('div', 'admin-detail-sec-title', 'STRING 값 편집'));
+            const ta = createEl('textarea', 'redis-editor-textarea');
+            ta.value = detail.stringValue ?? '';
+            ta.disabled = readOnly;
+            left.appendChild(ta);
+
+            const footer = createEl('div', 'redis-editor-footer');
+            footer.appendChild(createEl(
+                'span',
+                'redis-help-sm',
+                readOnly ? '보호된 읽기 전용 키는 값 편집이 제한됩니다.' : '저장 시 SET ... KEEPTTL로 기존 TTL이 유지됩니다.'
+            ));
+            const saveBtn = createEl('button', 'admin-btn admin-btn-primary', '값 저장 (KEEPTTL)');
+            saveBtn.type = 'button';
+            saveBtn.disabled = readOnly;
+            saveBtn.addEventListener('click', async () => {
+                try {
+                    await apiFetch('/admin/redis/key/string', {
+                        method: 'PUT',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ key: detail.key, value: ta.value })
+                    });
+                    handleRedisKeyMutated(detail.key, false, '', 'STRING 값을 저장했습니다. (TTL 유지)');
+                } catch (e) {}
+            });
+            footer.appendChild(saveBtn);
+            left.appendChild(footer);
+        } else if (detail.type === 'HASH') {
+            const entries = Array.isArray(detail.hashEntries) ? detail.hashEntries : [];
+            left.appendChild(createEl('div', 'admin-detail-sec-title', `HASH 필드 목록 (${entries.length}개)`));
+            const tbl = createEl('table', 'admin-rec-table');
+            const tb = document.createElement('tbody');
+            entries.forEach(entry => {
+                const row = document.createElement('tr');
+                row.appendChild(createEl('td', 'redis-field-name', entry.field));
+                const tdVal = document.createElement('td');
+                const valInput = createEl('input', 'redis-inline-input');
+                valInput.type = 'text';
+                if (entry.binary) {
+                    tdVal.appendChild(createEl('span', 'redis-binary-badge', entry.value || '[binary]'));
+                } else {
+                    valInput.value = entry.value ?? '';
+                    valInput.disabled = readOnly;
+                    tdVal.appendChild(valInput);
+                }
+                const tdAct = createEl('td', 'redis-col-action');
+                if (!readOnly && !entry.binary) {
+                    const saveBtn = createEl('button', 'admin-btn', '저장');
+                    saveBtn.type = 'button';
+                    saveBtn.addEventListener('click', async () => {
+                        try {
+                            await apiFetch('/admin/redis/key/hash', {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ key: detail.key, field: entry.field, value: valInput.value })
+                            });
+                            handleRedisKeyMutated(detail.key, false, '', `필드 '${entry.field}' 저장 완료`);
+                        } catch (e) {}
+                    });
+                    const delBtn = createEl('button', 'admin-btn admin-btn-danger', '삭제');
+                    delBtn.type = 'button';
+                    delBtn.addEventListener('click', async () => {
+                        try {
+                            const res = await apiFetch('/admin/redis/key/hash/delete', {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ key: detail.key, field: entry.field })
+                            });
+                            handleRedisKeyMutated(
+                                detail.key,
+                                Boolean(res?.keyDeleted),
+                                '마지막 필드가 삭제되어 키가 제거되었습니다.',
+                                `필드 '${entry.field}' 삭제 완료`
+                            );
+                        } catch (e) {}
+                    });
+                    const actWrap = createEl('div', 'admin-actions');
+                    actWrap.append(saveBtn, delBtn);
+                    tdAct.appendChild(actWrap);
+                }
+                row.append(tdVal, tdAct);
+                tb.appendChild(row);
+            });
+            tbl.appendChild(tb);
+            left.appendChild(tbl);
+
+            if (!readOnly) {
+                const addRow = createEl('div', 'redis-add-row');
+                const fIn = createEl('input', 'redis-inline-input');
+                fIn.type = 'text';
+                fIn.placeholder = '새 필드명';
+                const vIn = createEl('input', 'redis-inline-input');
+                vIn.type = 'text';
+                vIn.placeholder = '새 값';
+                const addBtn = createEl('button', 'admin-btn admin-btn-primary', '필드 추가');
+                addBtn.type = 'button';
+                addBtn.addEventListener('click', async () => {
+                    const f = fIn.value.trim();
+                    if (!f) {
+                        showToast('필드명을 입력하세요.', true);
+                        return;
+                    }
+                    try {
+                        await apiFetch('/admin/redis/key/hash', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ key: detail.key, field: f, value: vIn.value })
+                        });
+                        handleRedisKeyMutated(detail.key, false, '', `필드 '${f}' 추가 완료`);
+                    } catch (e) {}
+                });
+                addRow.append(fIn, vIn, addBtn);
+                left.appendChild(addRow);
+            }
+        } else if (detail.type === 'SET') {
+            const members = Array.isArray(detail.setMembers) ? detail.setMembers : [];
+            left.appendChild(createEl('div', 'admin-detail-sec-title', `SET 멤버 목록 (${members.length}개)`));
+            const tbl = createEl('table', 'admin-rec-table');
+            const tb = document.createElement('tbody');
+            members.forEach(m => {
+                const row = document.createElement('tr');
+                const tdVal = document.createElement('td');
+                if (m.binary) {
+                    tdVal.appendChild(createEl('span', 'redis-binary-badge', m.value || '[binary]'));
+                } else {
+                    tdVal.appendChild(createEl('span', 'redis-key-name redis-key-name-normal', m.value));
+                }
+                const tdAct = createEl('td', 'redis-col-action');
+                if (!readOnly && !m.binary) {
+                    const delBtn = createEl('button', 'admin-btn admin-btn-danger', '삭제');
+                    delBtn.type = 'button';
+                    delBtn.addEventListener('click', async () => {
+                        try {
+                            const res = await apiFetch('/admin/redis/key/set/delete', {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ key: detail.key, member: m.value })
+                            });
+                            handleRedisKeyMutated(
+                                detail.key,
+                                Boolean(res?.keyDeleted),
+                                '마지막 멤버가 삭제되어 키가 제거되었습니다.',
+                                'SET 멤버 삭제 완료'
+                            );
+                        } catch (e) {}
+                    });
+                    tdAct.appendChild(delBtn);
+                }
+                row.append(tdVal, tdAct);
+                tb.appendChild(row);
+            });
+            tbl.appendChild(tb);
+            left.appendChild(tbl);
+
+            if (!readOnly) {
+                const addRow = createEl('div', 'redis-add-row');
+                const mIn = createEl('input', 'redis-inline-input');
+                mIn.type = 'text';
+                mIn.placeholder = '새 멤버';
+                const addBtn = createEl('button', 'admin-btn admin-btn-primary', '멤버 추가 (SADD)');
+                addBtn.type = 'button';
+                addBtn.addEventListener('click', async () => {
+                    const val = mIn.value.trim();
+                    if (!val) {
+                        showToast('멤버 값을 입력하세요.', true);
+                        return;
+                    }
+                    try {
+                        await apiFetch('/admin/redis/key/set', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ key: detail.key, member: val })
+                        });
+                        handleRedisKeyMutated(detail.key, false, '', 'SET 멤버 추가 완료');
+                    } catch (e) {}
+                });
+                addRow.append(mIn, addBtn);
+                left.appendChild(addRow);
+            }
+        } else if (detail.type === 'LIST') {
+            const items = Array.isArray(detail.listItems) ? detail.listItems : [];
+            const header = createEl('div', 'redis-list-header');
+            header.appendChild(createEl('div', 'admin-detail-sec-title redis-detail-sec-title', `LIST 항목 목록 (${items.length}개)`));
+            if (!readOnly) {
+                const popBtns = createEl('div', 'admin-actions');
+                const lpopBtn = createEl('button', 'admin-btn', 'LPOP');
+                lpopBtn.type = 'button';
+                lpopBtn.addEventListener('click', () => popRedisList(detail.key, 'LEFT'));
+                const rpopBtn = createEl('button', 'admin-btn', 'RPOP');
+                rpopBtn.type = 'button';
+                rpopBtn.addEventListener('click', () => popRedisList(detail.key, 'RIGHT'));
+                popBtns.append(lpopBtn, rpopBtn);
+                header.appendChild(popBtns);
+            }
+            left.appendChild(header);
+
+            const tbl = createEl('table', 'admin-rec-table');
+            const tb = document.createElement('tbody');
+            items.forEach(entry => {
+                const row = document.createElement('tr');
+                row.appendChild(createEl('td', 'redis-col-idx', `[${entry.index}]`));
+                const tdVal = document.createElement('td');
+                const vIn = createEl('input', 'redis-inline-input');
+                vIn.type = 'text';
+                vIn.value = entry.value ?? '';
+                vIn.disabled = readOnly;
+                tdVal.appendChild(vIn);
+
+                const tdAct = createEl('td', 'redis-col-action');
+                if (!readOnly) {
+                    const actWrap = createEl('div', 'admin-actions');
+                    const setBtn = createEl('button', 'admin-btn', '수정');
+                    setBtn.type = 'button';
+                    setBtn.addEventListener('click', async () => {
+                        try {
+                            await apiFetch('/admin/redis/key/list/set', {
+                                method: 'PUT',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ key: detail.key, index: entry.index, value: vIn.value })
+                            });
+                            handleRedisKeyMutated(detail.key, false, '', `LIST [${entry.index}] 수정 완료`);
+                        } catch (e) {}
+                    });
+                    const delBtn = createEl('button', 'admin-btn admin-btn-danger', '삭제');
+                    delBtn.type = 'button';
+                    delBtn.addEventListener('click', async () => {
+                        try {
+                            const res = await apiFetch('/admin/redis/key/list/remove', {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ key: detail.key, value: entry.value })
+                            });
+                            handleRedisKeyMutated(
+                                detail.key,
+                                Boolean(res?.keyDeleted),
+                                '마지막 항목이 삭제되어 키가 제거되었습니다.',
+                                'LIST 항목 삭제 완료 (LREM)'
+                            );
+                        } catch (e) {}
+                    });
+                    actWrap.append(setBtn, delBtn);
+                    tdAct.appendChild(actWrap);
+                }
+                row.append(tdVal, tdAct);
+                tb.appendChild(row);
+            });
+            tbl.appendChild(tb);
+            left.appendChild(tbl);
+            left.appendChild(createEl(
+                'div',
+                'redis-help-sm redis-help-mt',
+                'Redis LIST는 인덱스 삭제 명령이 없어, 삭제 시 일치하는 첫 항목 1건을 제거하는 LREM(count=1)을 사용합니다.'
+            ));
+
+            if (!readOnly) {
+                const addRow = createEl('div', 'redis-add-row');
+                const newVal = createEl('input', 'redis-inline-input');
+                newVal.type = 'text';
+                newVal.placeholder = '추가할 항목 값';
+                const lpBtn = createEl('button', 'admin-btn', 'LPUSH');
+                lpBtn.type = 'button';
+                lpBtn.addEventListener('click', () => pushRedisList(detail.key, newVal.value, 'LEFT'));
+                const rpBtn = createEl('button', 'admin-btn admin-btn-primary', 'RPUSH');
+                rpBtn.type = 'button';
+                rpBtn.addEventListener('click', () => pushRedisList(detail.key, newVal.value, 'RIGHT'));
+                addRow.append(newVal, lpBtn, rpBtn);
+                left.appendChild(addRow);
+            }
+        } else if (detail.type === 'ZSET') {
+            const members = Array.isArray(detail.zsetMembers) ? detail.zsetMembers : [];
+            left.appendChild(createEl('div', 'admin-detail-sec-title', `ZSET 멤버 목록 (${members.length}개)`));
+            const tbl = createEl('table', 'admin-rec-table');
+            const tb = document.createElement('tbody');
+            members.forEach(entry => {
+                const row = document.createElement('tr');
+                row.appendChild(createEl('td', 'redis-field-name', entry.member));
+                const tdScore = createEl('td', 'redis-col-score');
+                const sIn = createEl('input', 'redis-inline-input');
+                sIn.type = 'number';
+                sIn.step = 'any';
+                sIn.value = String(entry.score ?? 0);
+                sIn.disabled = readOnly;
+                tdScore.appendChild(sIn);
+
+                const tdAct = createEl('td', 'redis-col-action');
+                if (!readOnly) {
+                    const actWrap = createEl('div', 'admin-actions');
+                    const saveBtn = createEl('button', 'admin-btn', '저장');
+                    saveBtn.type = 'button';
+                    saveBtn.addEventListener('click', async () => {
+                        const score = Number(sIn.value);
+                        if (Number.isNaN(score)) {
+                            showToast('올바른 숫자 점수를 입력하세요.', true);
+                            return;
+                        }
+                        try {
+                            await apiFetch('/admin/redis/key/zset', {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ key: detail.key, member: entry.member, score })
+                            });
+                            handleRedisKeyMutated(detail.key, false, '', `ZSET '${entry.member}' 점수 수정 완료`);
+                        } catch (e) {}
+                    });
+                    const delBtn = createEl('button', 'admin-btn admin-btn-danger', '삭제');
+                    delBtn.type = 'button';
+                    delBtn.addEventListener('click', async () => {
+                        try {
+                            const res = await apiFetch('/admin/redis/key/zset/delete', {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ key: detail.key, member: entry.member })
+                            });
+                            handleRedisKeyMutated(
+                                detail.key,
+                                Boolean(res?.keyDeleted),
+                                '마지막 멤버가 삭제되어 키가 제거되었습니다.',
+                                'ZSET 멤버 삭제 완료'
+                            );
+                        } catch (e) {}
+                    });
+                    actWrap.append(saveBtn, delBtn);
+                    tdAct.appendChild(actWrap);
+                }
+                row.append(tdScore, tdAct);
+                tb.appendChild(row);
+            });
+            tbl.appendChild(tb);
+            left.appendChild(tbl);
+
+            if (!readOnly) {
+                const addRow = createEl('div', 'redis-add-row');
+                const mIn = createEl('input', 'redis-inline-input');
+                mIn.type = 'text';
+                mIn.placeholder = '새 멤버';
+                const sIn = createEl('input', 'redis-inline-input redis-inline-score');
+                sIn.type = 'number';
+                sIn.step = 'any';
+                sIn.value = '1';
+                sIn.placeholder = '점수';
+                const addBtn = createEl('button', 'admin-btn admin-btn-primary', '멤버 추가 (ZADD)');
+                addBtn.type = 'button';
+                addBtn.addEventListener('click', async () => {
+                    const member = mIn.value.trim();
+                    const score = Number(sIn.value);
+                    if (!member || Number.isNaN(score)) {
+                        showToast('멤버명과 숫자 점수를 입력하세요.', true);
+                        return;
+                    }
+                    try {
+                        await apiFetch('/admin/redis/key/zset', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ key: detail.key, member, score })
+                        });
+                        handleRedisKeyMutated(detail.key, false, '', 'ZSET 멤버 추가 완료');
+                    } catch (e) {}
+                });
+                addRow.append(mIn, sIn, addBtn);
+                left.appendChild(addRow);
+            }
+        }
+
+        // 우측 사이드: 키 정보 / TTL / 이름 변경 / 삭제
+        const side = createEl('div', 'admin-detail-side');
+
+        const infoGrp = createEl('div', 'admin-side-group');
+        infoGrp.appendChild(createEl('div', 'admin-detail-sec-title redis-detail-sec-title', '키 정보 (단건 상세 조회)'));
+        const kv = createEl('div', 'redis-kv-meta');
+        const row1 = document.createElement('div');
+        row1.append(createEl('span', '', '네임스페이스: '), document.createTextNode(detail.namespace || '기타'));
+        const row2 = document.createElement('div');
+        row2.append(createEl('span', '', 'MEMORY USAGE: '), document.createTextNode(formatBytes(detail.memoryBytes)));
+        kv.append(row1, row2);
+        infoGrp.appendChild(kv);
+        if (detail.protectedNote) {
+            infoGrp.appendChild(createEl('div', 'redis-note', detail.protectedNote));
+        }
+        side.appendChild(infoGrp);
+
+        const ttlGrp = createEl('div', 'admin-side-group');
+        ttlGrp.appendChild(createEl('div', 'admin-detail-sec-title redis-detail-sec-title', 'TTL 변경 (EXPIRE / PERSIST)'));
+        const ttlRow = createEl('div', 'redis-ttl-row');
+        const ttlInput = document.createElement('input');
+        ttlInput.type = 'number';
+        ttlInput.min = '-1';
+        ttlInput.value = String(detail.ttl ?? -1);
+        const ttlApplyBtn = createEl('button', 'admin-btn', '적용');
+        ttlApplyBtn.type = 'button';
+        ttlApplyBtn.addEventListener('click', async () => {
+            const ttl = Number(ttlInput.value);
+            if (Number.isNaN(ttl) || ttl === 0 || ttl < -1) {
+                showToast('TTL은 -1(영구) 또는 1 이상의 정수여야 합니다.', true);
+                return;
+            }
+            try {
+                await apiFetch('/admin/redis/key/ttl', {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ key: detail.key, ttl })
+                });
+                handleRedisKeyMutated(detail.key, false, '', ttl === -1 ? 'TTL을 영구(PERSIST)로 변경했습니다.' : `TTL을 ${ttl}초로 변경했습니다.`);
+            } catch (e) {}
+        });
+        ttlRow.append(ttlInput, ttlApplyBtn);
+        ttlGrp.appendChild(ttlRow);
+
+        const ttlPresets = createEl('div', 'admin-ttl-presets redis-ttl-presets');
+        [
+            { label: '영구 (-1)', val: -1 },
+            { label: '60초', val: 60 },
+            { label: '30분', val: 1800 },
+            { label: '24시간', val: 86400 }
+        ].forEach(p => {
+            const pb = createEl('button', 'admin-btn', p.label);
+            pb.type = 'button';
+            pb.addEventListener('click', () => {
+                ttlInput.value = String(p.val);
+            });
+            ttlPresets.appendChild(pb);
+        });
+        ttlGrp.appendChild(ttlPresets);
+        side.appendChild(ttlGrp);
+
+        if (!detail.protectedKey) {
+            const renGrp = createEl('div', 'admin-side-group');
+            renGrp.appendChild(createEl('div', 'admin-detail-sec-title redis-detail-sec-title', '키 이름 변경 (RENAMENX)'));
+            const renRow = createEl('div', 'redis-ttl-row');
+            const renInput = createEl('input', 'redis-inline-input');
+            renInput.type = 'text';
+            renInput.value = detail.key;
+            const renBtn = createEl('button', 'admin-btn', '변경');
+            renBtn.type = 'button';
+            renBtn.addEventListener('click', async () => {
+                const newKey = renInput.value.trim();
+                if (!newKey || newKey === detail.key) {
+                    showToast('새 키 이름을 입력하세요.', true);
+                    return;
+                }
+                try {
+                    await apiFetch('/admin/redis/key/rename', {
+                        method: 'PUT',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ key: detail.key, newKey })
+                    });
+                    const idx = state.redis.items.findIndex(i => i.key === detail.key);
+                    if (idx >= 0) state.redis.items[idx].key = newKey;
+                    delete state.redis.detailCache[detail.key];
+                    state.redis.expandedKey = newKey;
+                    showToast(`키 이름을 '${newKey}'로 변경했습니다.`);
+                    loadRedisKeyDetail(newKey);
+                } catch (e) {}
+            });
+            renRow.append(renInput, renBtn);
+            renGrp.appendChild(renRow);
+            side.appendChild(renGrp);
+        }
+
+        const delGrp = createEl('div', 'admin-side-group');
+        delGrp.appendChild(createEl('div', 'admin-detail-sec-title redis-detail-sec-title', '키 삭제'));
+        const delKeyBtn = createEl('button', 'admin-btn admin-btn-danger', '이 키 삭제 (UNLINK)');
+        delKeyBtn.type = 'button';
+        delKeyBtn.addEventListener('click', () => promptDeleteRedisKey(detail.key));
+        delGrp.appendChild(delKeyBtn);
+        side.appendChild(delGrp);
+
+        panel.append(left, side);
+        td.appendChild(panel);
+        tr.appendChild(td);
+        return tr;
+    }
+
+    async function pushRedisList(key, rawValue, direction) {
+        const value = (rawValue || '').trim();
+        if (!value) {
+            showToast('추가할 LIST 항목 값을 입력하세요.', true);
+            return;
+        }
+        try {
+            await apiFetch('/admin/redis/key/list/push', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ key, value, direction })
+            });
+            handleRedisKeyMutated(key, false, '', `LIST ${direction === 'LEFT' ? 'LPUSH' : 'RPUSH'} 완료`);
+        } catch (e) {}
+    }
+
+    async function popRedisList(key, direction) {
+        try {
+            const res = await apiFetch('/admin/redis/key/list/pop', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ key, direction })
+            });
+            const popped = res?.poppedValue ?? '';
+            handleRedisKeyMutated(
+                key,
+                Boolean(res?.keyDeleted),
+                `마지막 항목('${popped}')이 POP되어 키가 제거되었습니다.`,
+                `${direction === 'LEFT' ? 'LPOP' : 'RPOP'} 완료: ${popped}`
+            );
+        } catch (e) {}
+    }
+
+    function promptDeleteRedisKey(key) {
+        openWriteConfirmModal({
+            title: 'Redis 키 삭제 확인',
+            danger: true,
+            summaryLines: [
+                `대상 키: ${key}`,
+                'UNLINK 명령으로 즉시 삭제되며 복구할 수 없습니다.'
+            ],
+            confirmText: '키 삭제 실행',
+            onConfirm: async () => {
+                try {
+                    await apiFetch('/admin/redis/key/delete', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ key })
+                    });
+                    removeRedisKeyFromState(key, `키 '${key}'를 삭제했습니다.`);
+                } catch (e) {}
+            }
+        });
+    }
+
+    // --- Redis + 키 추가 모달 ---
+    function syncRedisAddTypeFields() {
+        const t = state.redis.newKeyType;
+        document.getElementById('redisNewValString')?.classList.toggle('hidden', t !== 'STRING');
+        document.getElementById('redisNewValHash')?.classList.toggle('hidden', t !== 'HASH');
+        document.getElementById('redisNewValList')?.classList.toggle('hidden', t !== 'SET' && t !== 'LIST');
+        document.getElementById('redisNewValZset')?.classList.toggle('hidden', t !== 'ZSET');
+    }
+
+    function openRedisAddModal() {
+        setInputValue('redisNewKey', '');
+        setInputValue('redisNewTtl', '-1');
+        setInputValue('redisNewStringVal', '');
+        setInputValue('redisNewHashField', '');
+        setInputValue('redisNewHashVal', '');
+        setInputValue('redisNewListVal', '');
+        setInputValue('redisNewZsetMember', '');
+        setInputValue('redisNewZsetScore', '1');
+        state.redis.newKeyType = 'STRING';
+        document.querySelectorAll('#redisNewTypeBtns button').forEach(b => {
+            b.classList.toggle('active', b.dataset.newType === 'STRING');
+        });
+        syncRedisAddTypeFields();
+        document.getElementById('redisAddModal')?.classList.remove('hidden');
+        document.getElementById('redisNewKey')?.focus();
+    }
+
+    function closeRedisAddModal() {
+        document.getElementById('redisAddModal')?.classList.add('hidden');
+    }
+
+    async function submitRedisAddModal() {
+        const key = (document.getElementById('redisNewKey')?.value || '').trim();
+        const type = state.redis.newKeyType || 'STRING';
+        const ttl = Number(document.getElementById('redisNewTtl')?.value ?? -1);
+
+        if (!key) {
+            showToast('키 이름을 입력하세요.', true);
+            return;
+        }
+        if (Number.isNaN(ttl) || ttl === 0 || ttl < -1) {
+            showToast('TTL은 -1(영구) 또는 1 이상의 정수여야 합니다.', true);
+            return;
+        }
+
+        const payload = { key, type, ttl };
+        if (type === 'STRING') {
+            payload.stringValue = document.getElementById('redisNewStringVal')?.value ?? '';
+        } else if (type === 'HASH') {
+            const f = (document.getElementById('redisNewHashField')?.value || '').trim();
+            const v = document.getElementById('redisNewHashVal')?.value ?? '';
+            if (!f) {
+                showToast('HASH 초기 필드명을 입력하세요.', true);
+                return;
+            }
+            payload.hashField = f;
+            payload.hashValue = v;
+        } else if (type === 'SET' || type === 'LIST') {
+            const items = (document.getElementById('redisNewListVal')?.value || '')
+                .split(/\r?\n/)
+                .map(s => s.trim())
+                .filter(Boolean);
+            if (items.length === 0) {
+                showToast(`${type} 초기 항목을 최소 1개 입력하세요.`, true);
+                return;
+            }
+            payload.items = items;
+        } else if (type === 'ZSET') {
+            const m = (document.getElementById('redisNewZsetMember')?.value || '').trim();
+            const s = Number(document.getElementById('redisNewZsetScore')?.value);
+            if (!m || Number.isNaN(s)) {
+                showToast('ZSET 초기 멤버명과 숫자 점수를 입력하세요.', true);
+                return;
+            }
+            payload.zsetMember = m;
+            payload.zsetScore = s;
+        }
+
+        try {
+            await apiFetch('/admin/redis/key', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            closeRedisAddModal();
+            showToast(`Redis 키 '${key}' (${type})를 추가했습니다.`);
+            state.redis.pattern = '*';
+            state.redis.typeFilter = 'ALL';
+            setInputValue('redisQuery', '*');
+            setInputValue('redisTypeFilter', 'ALL');
+            document.querySelectorAll('#redisQuickTabs .admin-quick-tab').forEach(b => {
+                b.classList.toggle('active', b.dataset.redisPattern === '*');
+            });
+            loadRedisSummary();
+            await runRedisScan(false);
+        } catch (e) {}
     }
 
     return {

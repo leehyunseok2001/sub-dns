@@ -1,12 +1,30 @@
 package top.nulldns.subdns.controller.view;
 
-import lombok.RequiredArgsConstructor;
+import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Controller;
+import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseBody;
+import top.nulldns.subdns.service.infra.MaintenanceModeService;
+
+import java.util.Map;
 
 @Controller
-@RequiredArgsConstructor
 public class IndexController {
+
+    private final MaintenanceModeService maintenanceModeService;
+
+    @Autowired
+    public IndexController(MaintenanceModeService maintenanceModeService) {
+        this.maintenanceModeService = maintenanceModeService;
+    }
+
+    public IndexController() {
+        this(null);
+    }
 
     /**
      * 메인 페이지 반환
@@ -14,6 +32,36 @@ public class IndexController {
     @GetMapping("/")
     public String index() {
         return "index";
+    }
+
+    /**
+     * 로드밸런서 헬스체크 응답 (점검 모드와 무관하게 200 UP 반환)
+     */
+    @GetMapping("/health")
+    @ResponseBody
+    public ResponseEntity<Map<String, String>> health() {
+        return ResponseEntity.ok(Map.of("status", "UP"));
+    }
+
+    /**
+     * 서비스 점검 안내 페이지 반환 (점검 OFF면 홈으로 리다이렉트, ON이면 503 + Retry-After)
+     */
+    @GetMapping("/maintenance")
+    public String maintenance(
+            @RequestParam(name = "denied", required = false) String denied,
+            HttpServletResponse response,
+            Model model
+    ) {
+        if (maintenanceModeService == null || !maintenanceModeService.isMaintenanceEnabled()) {
+            return "redirect:/";
+        }
+        MaintenanceModeService.MaintenanceState state = maintenanceModeService.getState();
+        response.setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
+        response.setHeader("Retry-After", "300");
+        model.addAttribute("maintenanceMessage", state.message());
+        model.addAttribute("maintenanceExpectedEnd", MaintenanceModeService.formatExpectedEnd(state.expectedEnd()));
+        model.addAttribute("loginDenied", "login".equals(denied));
+        return "maintenance";
     }
 
     /**

@@ -33,12 +33,12 @@ class GlobalConfigTest {
         ObjectProvider<BuildProperties> provider = mock(ObjectProvider.class);
 
         Properties props = new Properties();
-        props.setProperty("version", "1.1.3");
+        props.setProperty("version", "1.2.0");
         when(provider.getIfAvailable()).thenReturn(new BuildProperties(props));
 
         GlobalConfig globalConfig = new GlobalConfig(checkAdminService, storageProperties, provider);
 
-        assertThat(globalConfig.appVersion()).isEqualTo("1.1.3");
+        assertThat(globalConfig.appVersion()).isEqualTo("1.2.0");
     }
 
     @Test
