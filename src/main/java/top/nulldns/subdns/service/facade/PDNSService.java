@@ -10,7 +10,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
-import org.springframework.http.client.SimpleClientHttpRequestFactory;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
@@ -32,6 +32,7 @@ import top.nulldns.subdns.service.infra.InstanceIdProvider;
 import top.nulldns.subdns.service.infra.LockService;
 import top.nulldns.subdns.util.PDNSRecordValidator;
 
+import java.net.http.HttpClient;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.util.*;
@@ -66,8 +67,10 @@ public class PDNSService {
     // 초기화 메서드
     @PostConstruct
     private void init() {
-        SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
-        requestFactory.setConnectTimeout(HTTP_CONNECT_TIMEOUT);
+        HttpClient httpClient = HttpClient.newBuilder()
+                .connectTimeout(HTTP_CONNECT_TIMEOUT)
+                .build();
+        JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
         requestFactory.setReadTimeout(HTTP_READ_TIMEOUT);
         this.restClient = restClientBuilder
                 .requestFactory(requestFactory)

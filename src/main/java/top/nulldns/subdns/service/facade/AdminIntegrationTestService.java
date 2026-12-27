@@ -1245,7 +1245,12 @@ public class AdminIntegrationTestService {
             }
             normalized.add(step);
         }
-        return new ArrayList<>(normalized);
+        List<Integer> ordered = new ArrayList<>(normalized);
+        // 9번(임시 사용자 완전 삭제)은 testUser를 사용하는 11번 등 후속 스텝 이후 맨 마지막에 실행
+        if (ordered.remove(Integer.valueOf(9))) {
+            ordered.add(9);
+        }
+        return ordered;
     }
 
     private LocalDate validateTargetZone(DomainZone zone) {
