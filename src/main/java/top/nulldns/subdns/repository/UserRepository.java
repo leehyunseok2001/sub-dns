@@ -15,6 +15,10 @@ import java.util.Optional;
 public interface UserRepository extends JpaRepository<User, Long> {
     Optional<User> findByProviderAndProviderId(String provider, String providerId);
 
+    List<User> findByProvider(String provider);
+
+    long countByProvider(String provider);
+
     List<User> findByStatus(UserStatus status);
 
     long countByStatus(UserStatus status);

@@ -8,7 +8,6 @@ import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.web.servlet.DispatcherServletPath;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.context.annotation.Profile;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockFilterChain;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -18,15 +17,12 @@ import org.springframework.security.oauth2.client.registration.ClientRegistratio
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
-import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.context.support.AnnotationConfigWebApplicationContext;
 import org.springframework.web.servlet.config.annotation.EnableWebMvc;
-import top.nulldns.subdns.controller.test.TestController;
 import top.nulldns.subdns.service.domain.CheckAdminService;
 import top.nulldns.subdns.service.infra.MaintenanceModeService;
 
 import java.lang.reflect.Constructor;
-import java.lang.reflect.Method;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
@@ -76,21 +72,42 @@ class SecurityConfigTest {
     }
 
     @Test
-    @DisplayName("단계20: TestController는 !prod 프로필로 제한되고 /test/execute는 POST만 허용한다")
-    void testController_ExecuteRequiresPostAndRejectsGet() throws Exception {
-        Profile profile = TestController.class.getAnnotation(Profile.class);
-        assertThat(profile).isNotNull();
-        assertThat(profile.value()).containsExactly("!prod");
+    @DisplayName("구 /test 예외 제거: /test는 일반 Report-Only CSP를 받고 /admin/integration-tests/**는 엄격 CSP 및 비인증 차단 적용")
+    void removedTestExemption_AppliesReportOnlyOnTestAndStrictAuthOnAdminIntegrationTests() throws Exception {
+        Class<?> filterClass = Class.forName("top.nulldns.subdns.config.SecurityConfig$CspHeaderFilter");
+        Constructor<?> ctor = filterClass.getDeclaredConstructor(String.class);
+        ctor.setAccessible(true);
+        Filter filter = (Filter) ctor.newInstance("https://cdn.example.com");
 
-        Method executeMethod = TestController.class.getDeclaredMethod("executeTests",
-                jakarta.servlet.http.HttpSession.class, java.util.List.class);
-        assertThat(executeMethod.isAnnotationPresent(PostMapping.class)).isTrue();
+        MockHttpServletRequest testReq = new MockHttpServletRequest("GET", "/test");
+        MockHttpServletResponse testRes = new MockHttpServletResponse();
+        filter.doFilter(testReq, testRes, new MockFilterChain());
+        assertThat(testRes.getHeader("Content-Security-Policy")).isNull();
+        assertThat(testRes.getHeader("Content-Security-Policy-Report-Only"))
+                .contains("default-src 'self'");
 
-        TestController controller = new TestController(null, null, null, null, null, null);
-        MockMvc mockMvc = MockMvcBuilders.standaloneSetup(controller).build();
+        MockHttpServletRequest adminItReq = new MockHttpServletRequest("GET", "/admin/integration-tests/meta");
+        MockHttpServletResponse adminItRes = new MockHttpServletResponse();
+        filter.doFilter(adminItReq, adminItRes, new MockFilterChain());
+        assertThat(adminItRes.getHeader("Content-Security-Policy"))
+                .contains("script-src 'self' https://cdn.example.com")
+                .doesNotContain("unsafe-inline");
+        assertThat(adminItRes.getHeader("Content-Security-Policy-Report-Only")).isNull();
 
-        mockMvc.perform(get("/test/execute"))
-                .andExpect(status().isMethodNotAllowed());
+        try (AnnotationConfigWebApplicationContext context = new AnnotationConfigWebApplicationContext()) {
+            context.setServletContext(new MockServletContext());
+            context.register(MinimalSecurityTestConfig.class, SecurityConfig.class);
+            context.refresh();
+
+            MockMvc mockMvc = MockMvcBuilders.webAppContextSetup(context)
+                    .apply(springSecurity())
+                    .build();
+
+            mockMvc.perform(get("/test").accept(MediaType.APPLICATION_JSON))
+                    .andExpect(status().isUnauthorized());
+            mockMvc.perform(get("/admin/integration-tests/meta").accept(MediaType.APPLICATION_JSON))
+                    .andExpect(status().isUnauthorized());
+        }
     }
 
     @Test

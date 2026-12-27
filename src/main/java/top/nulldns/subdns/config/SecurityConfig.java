@@ -139,7 +139,7 @@ public class SecurityConfig {
         }
 
         /**
-         * 요청 경로별 CSP 헤더 설정 (/admin 엄격, 일반 Report-Only, /test 제외)
+         * 요청 경로별 CSP 헤더 설정 (/admin 엄격, 일반 Report-Only)
          */
         @Override
         protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
@@ -147,7 +147,7 @@ public class SecurityConfig {
             String uri = request.getRequestURI();
             if (uri != null && (uri.equals("/admin") || uri.startsWith("/admin/"))) {
                 response.setHeader("Content-Security-Policy", adminCsp);
-            } else if (uri == null || (!uri.equals("/test") && !uri.startsWith("/test/"))) {
+            } else {
                 response.setHeader("Content-Security-Policy-Report-Only", publicReportOnlyCsp);
             }
             filterChain.doFilter(request, response);

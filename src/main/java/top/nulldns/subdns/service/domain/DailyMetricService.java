@@ -25,6 +25,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 @Service
@@ -38,6 +39,31 @@ public class DailyMetricService {
     private final DailyMetricRepository dailyMetricRepository;
     private final UserDomainRepository userDomainRepository;
     private final DomainRecordRepository domainRecordRepository;
+    private final ThreadLocal<Integer> suppressionDepth = ThreadLocal.withInitial(() -> 0);
+
+    /**
+     * 현재 스레드에서 발생하는 일일 운영 통계 누적을 일시 억제 (관리자 통합 테스트용, 다른 스레드 무영향)
+     */
+    public AutoCloseable suppressForCurrentThread() {
+        suppressionDepth.set(suppressionDepth.get() + 1);
+        AtomicBoolean closed = new AtomicBoolean(false);
+        return () -> {
+            if (!closed.compareAndSet(false, true)) {
+                return;
+            }
+            int remaining = suppressionDepth.get() - 1;
+            if (remaining <= 0) {
+                suppressionDepth.remove();
+            } else {
+                suppressionDepth.set(remaining);
+            }
+        };
+    }
+
+    private boolean isCurrentThreadSuppressed() {
+        Integer depth = suppressionDepth.get();
+        return depth != null && depth > 0;
+    }
 
     public void incrementVisit(LocalDate date) {
         incrementSafely(date, DailyMetric::incrementVisit, "visit");
@@ -99,6 +125,9 @@ public class DailyMetricService {
 
     // 동시 INSERT 경합 시 1회 재시도 후 실패해도 본 로직 안 막게 처리
     private void incrementSafely(LocalDate date, Consumer<DailyMetric> mutator, String metricName) {
+        if (isCurrentThreadSuppressed()) {
+            return;
+        }
         LocalDate targetDate = (date != null) ? date : LocalDate.now();
         try {
             try {

@@ -21,11 +21,13 @@ import org.springframework.web.bind.annotation.RestController;
 import top.nulldns.subdns.common.vo.DomainZone;
 import top.nulldns.subdns.dto.AdminAuditLogDto;
 import top.nulldns.subdns.dto.AdminDomainDto;
+import top.nulldns.subdns.dto.AdminIntegrationTestDto;
 import top.nulldns.subdns.dto.AdminStatsOverviewDto;
 import top.nulldns.subdns.dto.AdminSyncDto;
 import top.nulldns.subdns.dto.AdminSystemDto;
 import top.nulldns.subdns.dto.AdminUserDto;
 import top.nulldns.subdns.service.domain.AdminAuditLogService;
+import top.nulldns.subdns.service.facade.AdminIntegrationTestService;
 import top.nulldns.subdns.service.facade.AdminService;
 import top.nulldns.subdns.service.infra.MaintenanceModeService;
 import top.nulldns.subdns.service.infra.RedisBrowserAdminService;
@@ -48,6 +50,7 @@ public class AdminRestController {
     private final MaintenanceModeService maintenanceModeService;
     private final RedisSessionAdminService redisSessionAdminService;
     private final RedisBrowserAdminService redisBrowserAdminService;
+    private final AdminIntegrationTestService adminIntegrationTestService;
 
     /**
      * 잘못된 요청 인자 예외 시 400 응답 반환
@@ -709,6 +712,53 @@ public class AdminRestController {
         AdminSystemDto.RenameKeyResponse result =
                 redisBrowserAdminService.renameKey(request.getKey(), request.getNewKey());
         recordAudit(httpRequest, "Redis 키 이름 변경", request.getKey(), "→ " + result.getKey());
+        return ResponseEntity.ok(result);
+    }
+
+    // --- 관리자 운영 통합 테스트 ---
+
+    /**
+     * 통합 테스트 메타 정보(존 목록, 11개 시나리오, 잔류 고아 계정 수, 실행 중 runId) 조회
+     */
+    @GetMapping("/integration-tests/meta")
+    public ResponseEntity<AdminIntegrationTestDto.MetaResponse> getIntegrationTestMeta() {
+        return ResponseEntity.ok(adminIntegrationTestService.getMeta());
+    }
+
+    /**
+     * 선택한 존·시나리오로 비동기 운영 통합 테스트 시작 (202 Accepted)
+     */
+    @PostMapping("/integration-tests/runs")
+    public ResponseEntity<AdminIntegrationTestDto.RunResult> startIntegrationTestRun(
+            @RequestBody AdminIntegrationTestDto.RunRequest request,
+            HttpServletRequest httpRequest) {
+        Long adminUserId = extractAdminUserId(httpRequest);
+        String adminLabel = extractAdminLabel(httpRequest, adminUserId);
+        AdminIntegrationTestDto.RunResult result =
+                adminIntegrationTestService.startRun(request, adminUserId, adminLabel);
+        return ResponseEntity.status(HttpStatus.ACCEPTED).body(result);
+    }
+
+    /**
+     * 실행 중 또는 최근 완료된 통합 테스트 상태·단계·로그 조회
+     */
+    @GetMapping("/integration-tests/runs/{runId}")
+    public ResponseEntity<AdminIntegrationTestDto.RunResult> getIntegrationTestRun(@PathVariable String runId) {
+        return ResponseEntity.ok(adminIntegrationTestService.getRunStatus(runId));
+    }
+
+    /**
+     * 잔류 test_provider 임시 계정 및 소속 도메인/레코드 일괄 정리 및 작업 이력 기록
+     */
+    @PostMapping("/integration-tests/cleanup-orphans")
+    public ResponseEntity<AdminIntegrationTestDto.OrphanCleanupResponse> cleanupIntegrationTestOrphans(
+            HttpServletRequest httpRequest) {
+        AdminIntegrationTestDto.OrphanCleanupResponse result =
+                adminIntegrationTestService.cleanupOrphanTestUsers();
+        recordAudit(httpRequest,
+                "통합 테스트 잔류 정리",
+                AdminIntegrationTestService.TEST_PROVIDER,
+                "대상 " + result.getFoundUsers() + "건 중 " + result.getDeletedUsers() + "건 삭제");
         return ResponseEntity.ok(result);
     }
 

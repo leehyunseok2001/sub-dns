@@ -26,12 +26,12 @@ public class WebConfig implements WebMvcConfigurer {
                 .excludePathPatterns("/banned", "/maintenance", "/health", "/login", "/run-login", "/signup", "/logout", "/error", "/css/**", "/js/**", "/assets/**", "/*.txt", "/*.xml", "/*.html", "/terms", "/privacy");
 
         registry.addInterceptor(adminInterceptor)
-                .addPathPatterns("/admin/**", "/test", "/test/**");
+                .addPathPatterns("/admin/**");
 
         registry.addInterceptor(visitTrackingInterceptor)
                 .addPathPatterns("/**")
                 .excludePathPatterns(
-                        "/admin/**", "/api/**", "/test", "/test/**",
+                        "/admin/**", "/api/**",
                         "/maintenance", "/health",
                         "/css/**", "/js/**", "/assets/**", "/ObS/**",
                         "/error", "/favicon.ico", "/oauth2/**", "/login/oauth2/**", "/logout",

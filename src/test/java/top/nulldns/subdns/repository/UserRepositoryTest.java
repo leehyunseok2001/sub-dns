@@ -178,4 +178,31 @@ class UserRepositoryTest {
                 List.of(adminUser.getId(), activeGoogleUser.getId(), bannedGithubUser.getId()));
         assertThat(counts).hasSize(2);
     }
+
+    @Test
+    @DisplayName("findByProvider 및 countByProvider: test_provider 고아 계정 조회·건수 집계 검증")
+    void findAndCountByProvider_ReturnsMatchingUsersAndCount() {
+        entityManager.persist(User.builder()
+                .provider("test_provider")
+                .providerId("it-orphan-1")
+                .status(UserStatus.ACTIVE)
+                .maxDomains(10)
+                .build());
+        entityManager.persist(User.builder()
+                .provider("test_provider")
+                .providerId("it-orphan-2")
+                .status(UserStatus.ACTIVE)
+                .maxDomains(10)
+                .build());
+        entityManager.flush();
+        entityManager.clear();
+
+        List<User> orphans = userRepository.findByProvider("test_provider");
+        long orphanCount = userRepository.countByProvider("test_provider");
+
+        assertThat(orphanCount).isEqualTo(2L);
+        assertThat(orphans).extracting(User::getProviderId)
+                .containsExactlyInAnyOrder("it-orphan-1", "it-orphan-2");
+        assertThat(userRepository.countByProvider("non_existent")).isEqualTo(0L);
+    }
 }

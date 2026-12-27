@@ -27,6 +27,17 @@ const AdminApp = (() => {
             expandedKey: null,
             detailCache: {},
             newKeyType: 'STRING'
+        },
+        test: {
+            meta: null,
+            steps: [],
+            selectedSteps: new Set(),
+            hasInitializedSelection: false,
+            runId: null,
+            pollTimer: null,
+            isRunning: false,
+            lastRun: null,
+            lastPlainLogs: ''
         }
     };
 
@@ -230,6 +241,11 @@ const AdminApp = (() => {
 
         bindSystemTabEvents();
         bindRedisTabEvents();
+        bindTestTabEvents();
+
+        window.addEventListener('beforeunload', () => {
+            clearTestPollTimer();
+        });
     }
 
     // --- 공통 유틸리티 ---
@@ -321,15 +337,16 @@ const AdminApp = (() => {
 
     // CSRF 토큰 쿠키 자동 첨부 API 요청
     async function apiFetch(url, options = {}) {
-        if (++loadingCount === 1) showLoading(true);
+        const { silentLoading = false, ...restOptions } = options;
+        if (!silentLoading && ++loadingCount === 1) showLoading(true);
 
         const rawCsrfToken = document.cookie.split('; ')
             .find(row => row.startsWith('XSRF-TOKEN='))
             ?.split('=')[1];
         const csrfToken = rawCsrfToken ? decodeURIComponent(rawCsrfToken) : null;
 
-        const method = (options.method || 'GET').toUpperCase();
-        const fetchOptions = { ...options };
+        const method = (restOptions.method || 'GET').toUpperCase();
+        const fetchOptions = { ...restOptions };
         if (csrfToken && method !== 'GET') {
             fetchOptions.headers = {
                 ...fetchOptions.headers,
@@ -350,7 +367,7 @@ const AdminApp = (() => {
             showToast(e.message || '요청 처리에 실패했습니다.', true);
             throw e;
         } finally {
-            if (--loadingCount <= 0) {
+            if (!silentLoading && --loadingCount <= 0) {
                 loadingCount = 0;
                 showLoading(false);
             }
@@ -532,7 +549,7 @@ const AdminApp = (() => {
     // --- 탭 전환 ---
     function showTab(tabName) {
         state.activeTab = tabName;
-        const tabIds = ['stats', 'users', 'domains', 'zones', 'sync', 'system', 'redis'];
+        const tabIds = ['stats', 'users', 'domains', 'zones', 'sync', 'system', 'redis', 'test'];
         tabIds.forEach(t => {
             document.getElementById(`${t}Tab`)?.classList.toggle('hidden', t !== tabName);
         });
@@ -562,6 +579,8 @@ const AdminApp = (() => {
             if (state.redis.items.length === 0) {
                 runRedisScan(false);
             }
+        } else if (tabName === 'test') {
+            loadIntegrationTestMeta();
         }
     }
 
@@ -2980,6 +2999,644 @@ const AdminApp = (() => {
             loadRedisSummary();
             await runRedisScan(false);
         } catch (e) {}
+    }
+
+    // --- 탭 8: 통합 테스트 (운영 환경 진단) ---
+    function clearTestPollTimer() {
+        if (state.test.pollTimer) {
+            clearTimeout(state.test.pollTimer);
+            state.test.pollTimer = null;
+        }
+    }
+
+    function bindTestTabEvents() {
+        document.getElementById('testZoneSelect')?.addEventListener('change', e => {
+            if (!state.test.isRunning && !state.test.lastRun) {
+                const z = e.target.value || '-';
+                setText('testStatusSub', `대상 존: ${z}`);
+            }
+        });
+
+        document.getElementById('testCheckAll')?.addEventListener('change', e => {
+            if (state.test.isRunning) return;
+            const checked = Boolean(e.target.checked);
+            state.test.selectedSteps.clear();
+            if (checked) {
+                state.test.steps.forEach(s => state.test.selectedSteps.add(s.stepNumber));
+            }
+            syncTestCheckboxesFromState();
+            updateTestSelectionKpi();
+        });
+
+        document.getElementById('testSelectSafeBtn')?.addEventListener('click', () => {
+            if (state.test.isRunning) return;
+            state.test.selectedSteps.clear();
+            state.test.steps.forEach(s => {
+                if (s.safePreset) state.test.selectedSteps.add(s.stepNumber);
+            });
+            syncTestCheckboxesFromState();
+            updateTestSelectionKpi();
+            showToast('안전 프리셋(스케줄러 배치 제외)을 선택했습니다.');
+        });
+
+        document.getElementById('testRunSelectedBtn')?.addEventListener('click', () => {
+            const selected = getSortedSelectedTestSteps();
+            confirmAndStartIntegrationTest(selected);
+        });
+
+        document.getElementById('testRunAllBtn')?.addEventListener('click', () => {
+            const allSteps = state.test.steps.map(s => s.stepNumber).sort((a, b) => a - b);
+            if (allSteps.length === 0) {
+                showToast('실행할 시나리오 메타 정보가 없습니다.', true);
+                return;
+            }
+            state.test.selectedSteps = new Set(allSteps);
+            syncTestCheckboxesFromState();
+            updateTestSelectionKpi();
+            confirmAndStartIntegrationTest(allSteps);
+        });
+
+        document.getElementById('testCopyLogBtn')?.addEventListener('click', copyIntegrationTestLogs);
+        document.getElementById('testResetBtn')?.addEventListener('click', resetIntegrationTestView);
+        document.getElementById('testCleanupOrphansBtn')?.addEventListener('click', promptCleanupOrphanTestUsers);
+    }
+
+    function getSortedSelectedTestSteps() {
+        return Array.from(state.test.selectedSteps).sort((a, b) => a - b);
+    }
+
+    function syncTestCheckboxesFromState() {
+        document.querySelectorAll('#testStepTableBody input[data-step-check]').forEach(chk => {
+            const num = Number(chk.dataset.stepCheck);
+            chk.checked = state.test.selectedSteps.has(num);
+        });
+        const checkAll = document.getElementById('testCheckAll');
+        if (checkAll) {
+            const total = state.test.steps.length;
+            const selected = state.test.selectedSteps.size;
+            checkAll.checked = total > 0 && selected === total;
+            checkAll.indeterminate = selected > 0 && selected < total;
+        }
+    }
+
+    function updateTestSelectionKpi() {
+        const total = state.test.steps.length;
+        const selected = state.test.selectedSteps.size;
+        setText('testSelectedCount', `${selected} / ${total}`);
+        const hasBatch = state.test.steps.some(
+            s => s.category === 'SCHEDULER_BATCH' && state.test.selectedSteps.has(s.stepNumber)
+        );
+        if (selected === 0) {
+            setText('testSelectedSub', '선택된 시나리오 없음');
+        } else if (hasBatch) {
+            setText('testSelectedSub', '스케줄러 배치 호출 포함');
+        } else {
+            setText('testSelectedSub', '안전 시나리오만 선택됨');
+        }
+    }
+
+    function setTestRunningUi(running) {
+        state.test.isRunning = running;
+        ['testRunSelectedBtn', 'testRunAllBtn', 'testSelectSafeBtn', 'testZoneSelect', 'testCheckAll', 'testResetBtn', 'testCleanupOrphansBtn'].forEach(id => {
+            const el = document.getElementById(id);
+            if (el) el.disabled = running;
+        });
+        document.querySelectorAll('#testStepTableBody input[data-step-check]').forEach(chk => {
+            chk.disabled = running;
+        });
+    }
+
+    function renderTestOrphanBanner(count) {
+        const bar = document.getElementById('testOrphanBar');
+        if (!bar) return;
+        const num = Number(count) || 0;
+        if (num > 0) {
+            setText('testOrphanText', `이전 실행에서 정리되지 않은 임시 계정(test_provider)이 ${num}건 감지되었습니다.`);
+            bar.classList.remove('hidden');
+        } else {
+            bar.classList.add('hidden');
+        }
+    }
+
+    function testCategoryPillVariant(category) {
+        if (category === 'SAFE') return 'admin-pill-ok';
+        if (category === 'SCHEDULER_BATCH') return 'admin-pill-warn';
+        return '';
+    }
+
+    function renderTestZones(zones, defaultZone) {
+        const select = document.getElementById('testZoneSelect');
+        if (!select) return;
+        const list = Array.isArray(zones) ? zones : [];
+        if (list.length === 0) {
+            const opt = createEl('option', '', '사용 가능한 존 없음');
+            opt.value = '';
+            opt.disabled = true;
+            opt.selected = true;
+            select.replaceChildren(opt);
+            if (!state.test.lastRun) setText('testStatusSub', '대상 존: -');
+            return;
+        }
+
+        const prevSelected = select.value;
+        const frag = document.createDocumentFragment();
+        let chosen = '';
+
+        list.forEach(z => {
+            const name = z?.name || '';
+            const opt = document.createElement('option');
+            opt.value = name;
+            let suffix = '';
+            if (!z.expiryConfigured) {
+                suffix = ' (만료일 미등록)';
+            } else if (!z.selectable) {
+                suffix = ' (선택 불가)';
+            }
+            opt.textContent = `존: ${name}${suffix}`;
+            opt.disabled = !z.selectable;
+            if (!chosen && z.selectable) chosen = name;
+            frag.appendChild(opt);
+        });
+
+        select.replaceChildren(frag);
+        const canKeepPrev = prevSelected && list.some(z => z.name === prevSelected && z.selectable);
+        const canUseDefault = defaultZone && list.some(z => z.name === defaultZone && z.selectable);
+        select.value = canKeepPrev ? prevSelected : (canUseDefault ? defaultZone : chosen);
+
+        if (!state.test.lastRun) {
+            setText('testStatusSub', `대상 존: ${select.value || '-'}`);
+        }
+    }
+
+    function renderTestStepTable(steps) {
+        const tbody = document.getElementById('testStepTableBody');
+        if (!tbody) return;
+        const list = Array.isArray(steps) ? steps : [];
+        if (list.length === 0) {
+            const tr = document.createElement('tr');
+            const td = createEl('td', 'test-step-empty', '시나리오 메타 정보가 없습니다.');
+            td.colSpan = 6;
+            tr.appendChild(td);
+            tbody.replaceChildren(tr);
+            return;
+        }
+
+        const frag = document.createDocumentFragment();
+        list.forEach(s => {
+            const num = Number(s.stepNumber);
+            const tr = document.createElement('tr');
+            tr.dataset.stepRow = String(num);
+
+            const tdChk = document.createElement('td');
+            const chk = document.createElement('input');
+            chk.type = 'checkbox';
+            chk.dataset.stepCheck = String(num);
+            chk.value = String(num);
+            chk.checked = state.test.selectedSteps.has(num);
+            chk.disabled = state.test.isRunning;
+            chk.setAttribute('aria-label', `${num}번 시나리오 선택`);
+            chk.addEventListener('change', () => {
+                if (chk.checked) {
+                    state.test.selectedSteps.add(num);
+                } else {
+                    state.test.selectedSteps.delete(num);
+                }
+                syncTestCheckboxesFromState();
+                updateTestSelectionKpi();
+            });
+            tdChk.appendChild(chk);
+
+            const tdNum = createEl('td', 'test-step-num', String(num).padStart(2, '0'));
+            const tdName = createEl('td', 'test-step-name', s.name || '-');
+            const tdDesc = createEl('td', 'test-step-desc col-desc', s.description || '');
+
+            const tdCat = document.createElement('td');
+            tdCat.appendChild(createPill(s.categoryLabel || s.category || '-', testCategoryPillVariant(s.category)));
+
+            const tdStatus = document.createElement('td');
+            const statusPill = createPill('대기', 'admin-pill-muted');
+            statusPill.dataset.stepStatus = String(num);
+            tdStatus.appendChild(statusPill);
+
+            tr.append(tdChk, tdNum, tdName, tdDesc, tdCat, tdStatus);
+            tr.addEventListener('click', e => {
+                if (state.test.isRunning) return;
+                if (e.target === chk) return;
+                chk.checked = !chk.checked;
+                chk.dispatchEvent(new Event('change'));
+            });
+            frag.appendChild(tr);
+        });
+
+        tbody.replaceChildren(frag);
+        syncTestCheckboxesFromState();
+        updateTestSelectionKpi();
+    }
+
+    async function loadIntegrationTestMeta(options = {}) {
+        const { silentLoading = false } = options;
+        try {
+            const meta = await apiFetch('/admin/integration-tests/meta', { silentLoading });
+            if (!meta) return;
+
+            state.test.meta = meta;
+            state.test.steps = Array.isArray(meta.steps) ? meta.steps : [];
+
+            if (!state.test.hasInitializedSelection) {
+                state.test.selectedSteps.clear();
+                state.test.steps.forEach(s => {
+                    if (s.defaultChecked) state.test.selectedSteps.add(Number(s.stepNumber));
+                });
+                state.test.hasInitializedSelection = true;
+            } else {
+                const validNums = new Set(state.test.steps.map(s => Number(s.stepNumber)));
+                state.test.selectedSteps = new Set(
+                    Array.from(state.test.selectedSteps).filter(n => validNums.has(n))
+                );
+            }
+
+            renderTestZones(meta.zones, meta.defaultZone);
+            renderTestStepTable(state.test.steps);
+            renderTestOrphanBanner(meta.orphanTestUserCount);
+
+            if (state.test.lastRun) {
+                applyIntegrationTestRun(state.test.lastRun);
+            }
+
+            if (meta.activeRunId && !state.test.pollTimer) {
+                resumeIntegrationTestPolling(meta.activeRunId);
+            }
+        } catch (e) {}
+    }
+
+    function confirmAndStartIntegrationTest(stepNumbers) {
+        if (state.test.isRunning) {
+            showToast('이미 통합 테스트가 실행 중입니다.', true);
+            return;
+        }
+        const zone = document.getElementById('testZoneSelect')?.value || '';
+        if (!zone) {
+            showToast('테스트 대상 존을 선택하세요.', true);
+            return;
+        }
+        if (!Array.isArray(stepNumbers) || stepNumbers.length === 0) {
+            showToast('실행할 시나리오를 최소 1개 이상 선택하세요.', true);
+            return;
+        }
+
+        const includesScheduler = stepNumbers.includes(6);
+        const summaryLines = [
+            `대상 존: ${zone}`,
+            `선택 시나리오: ${stepNumbers.map(n => String(n).padStart(2, '0')).join(', ')}번 (${stepNumbers.length}개)`,
+            '임시 계정(test_provider)과 테스트 도메인은 종료 시 자동 정리됩니다.'
+        ];
+        if (includesScheduler) {
+            summaryLines.push('6번 스케줄러 배치는 실제 만료·Pending 도메인도 함께 처리합니다.');
+        }
+
+        openWriteConfirmModal({
+            title: includesScheduler ? '통합 테스트 실행 확인 (배치 포함)' : '통합 테스트 실행 확인',
+            danger: includesScheduler,
+            summaryLines,
+            confirmText: '테스트 실행',
+            onConfirm: () => startIntegrationTestRun(zone, stepNumbers)
+        });
+    }
+
+    async function startIntegrationTestRun(zone, steps) {
+        clearTestPollTimer();
+        setTestRunningUi(true);
+        try {
+            const run = await apiFetch('/admin/integration-tests/runs', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ zone, steps })
+            });
+            if (!run || !run.runId) {
+                setTestRunningUi(false);
+                showToast('테스트 실행 ID를 받지 못했습니다.', true);
+                return;
+            }
+            state.test.runId = run.runId;
+            applyIntegrationTestRun(run);
+            if (run.status === 'RUNNING') {
+                scheduleTestPoll(run.runId);
+            } else {
+                finishIntegrationTestRun(run);
+            }
+        } catch (e) {
+            setTestRunningUi(false);
+        }
+    }
+
+    function resumeIntegrationTestPolling(runId) {
+        clearTestPollTimer();
+        state.test.runId = runId;
+        pollIntegrationTestRun(runId);
+    }
+
+    function scheduleTestPoll(runId) {
+        clearTestPollTimer();
+        state.test.pollTimer = setTimeout(() => pollIntegrationTestRun(runId), 600);
+    }
+
+    async function pollIntegrationTestRun(runId) {
+        try {
+            const run = await apiFetch(`/admin/integration-tests/runs/${encodeURIComponent(runId)}`, {
+                silentLoading: true
+            });
+            if (!run) {
+                clearTestPollTimer();
+                setTestRunningUi(false);
+                return;
+            }
+            applyIntegrationTestRun(run);
+            if (run.status === 'RUNNING') {
+                setTestRunningUi(true);
+                scheduleTestPoll(runId);
+            } else {
+                finishIntegrationTestRun(run);
+            }
+        } catch (e) {
+            clearTestPollTimer();
+            setTestRunningUi(false);
+        }
+    }
+
+    function finishIntegrationTestRun(run) {
+        clearTestPollTimer();
+        setTestRunningUi(false);
+        const ok = run.status === 'PASSED';
+        showToast(
+            ok
+                ? `통합 테스트가 완료되었습니다. (통과 ${run.passedChecks ?? 0}/${run.totalChecks ?? 0})`
+                : `통합 테스트가 ${run.status || 'FAILED'} 상태로 종료되었습니다. (실패 ${run.failedChecks ?? 0}건)`,
+            !ok
+        );
+        loadStats();
+        loadAuditLogs();
+        loadIntegrationTestMeta({ silentLoading: true });
+    }
+
+    function setStepBadgeState(stepNumber, status) {
+        const badge = document.querySelector(`[data-step-status="${stepNumber}"]`);
+        const row = document.querySelector(`tr[data-step-row="${stepNumber}"]`);
+        if (row) row.classList.toggle('is-running', status === 'RUNNING');
+        if (!badge) return;
+
+        if (status === 'RUNNING') {
+            badge.textContent = '실행 중';
+            badge.className = 'admin-pill admin-pill-warn';
+        } else if (status === 'PASSED') {
+            badge.textContent = '통과';
+            badge.className = 'admin-pill admin-pill-ok';
+        } else if (status === 'FAILED' || status === 'ERROR') {
+            badge.textContent = '실패';
+            badge.className = 'admin-pill admin-pill-danger';
+        } else {
+            badge.textContent = '대기';
+            badge.className = 'admin-pill admin-pill-muted';
+        }
+    }
+
+    function applyIntegrationTestRun(run) {
+        state.test.lastRun = run;
+
+        const statusEl = document.getElementById('testStatStatus');
+        if (statusEl) {
+            if (run.status === 'PASSED') {
+                statusEl.textContent = '전체 통과';
+                statusEl.className = 'admin-kpi-val sys-status-ok';
+            } else if (run.status === 'RUNNING') {
+                statusEl.textContent = '실행 중';
+                statusEl.className = 'admin-kpi-val test-status-running';
+            } else {
+                statusEl.textContent = run.status === 'ERROR' ? '오류' : '실패';
+                statusEl.className = 'admin-kpi-val test-status-fail';
+            }
+        }
+
+        const elapsedSec = ((Number(run.elapsedMs) || 0) / 1000).toFixed(2);
+        setText('testStatusSub', `대상 존: ${run.zone || '-'} · ${elapsedSec}초`);
+
+        const totalChecks = Number(run.totalChecks) || 0;
+        const passedChecks = Number(run.passedChecks) || 0;
+        const failedChecks = Number(run.failedChecks) || 0;
+        setText('testResultRatio', `${passedChecks} / ${totalChecks}`);
+        setText('testResultSub', `성공 ${passedChecks}건 · 실패 ${failedChecks}건`);
+
+        // 진행 바 (CSP 준수: .admin-w-0 ~ .admin-w-100 클래스 사용)
+        const progressWrap = document.getElementById('testProgressWrap');
+        const progressFill = document.getElementById('testProgressFill');
+        const pct = clampPercent(run.progressPercent);
+        if (progressWrap) progressWrap.classList.remove('hidden');
+        if (progressFill) progressFill.className = `test-progress-fill admin-w-${pct}`;
+        setText('testProgressPct', `${pct}%`);
+        if (run.status === 'RUNNING') {
+            const curLabel = run.currentStep ? `${String(run.currentStep).padStart(2, '0')}번 시나리오 실행 중...` : '실행 준비 중...';
+            setText('testProgressLabel', `${curLabel} (${run.completedStepCount ?? 0}/${run.totalStepCount ?? 0})`);
+        } else {
+            setText('testProgressLabel', `실행 종료 (${run.completedStepCount ?? 0}/${run.totalStepCount ?? 0} 단계 · ${elapsedSec}초)`);
+        }
+
+        // 모든 행 초기화 후 실행 결과 반영
+        state.test.steps.forEach(s => setStepBadgeState(s.stepNumber, 'PENDING'));
+        const stepResults = Array.isArray(run.stepResults) ? run.stepResults : [];
+        stepResults.forEach(sr => setStepBadgeState(sr.stepNumber, sr.status));
+
+        // 메타 문구
+        const metaParts = [];
+        if (run.startedAt) metaParts.push(`시작 ${run.startedAt}`);
+        if (run.finishedAt) metaParts.push(`종료 ${run.finishedAt}`);
+        metaParts.push(`소요 ${elapsedSec}초`);
+        metaParts.push(run.auditRecorded ? '감사 로그 기록됨' : '감사 로그 대기/미기록');
+        setText('testResultMeta', metaParts.join(' · '));
+
+        // cleanup 경고 표시
+        const warnBox = document.getElementById('testCleanupWarnBox');
+        const warnings = Array.isArray(run.cleanupWarnings) ? run.cleanupWarnings : [];
+        if (warnBox) {
+            if (run.cleanupSucceeded === false || warnings.length > 0) {
+                const frag = document.createDocumentFragment();
+                frag.appendChild(createEl('div', 'test-cleanup-warn-title', '임시 데이터 자동 정리 경고'));
+                if (warnings.length > 0) {
+                    warnings.forEach(w => frag.appendChild(createEl('div', '', `• ${w}`)));
+                } else {
+                    frag.appendChild(createEl('div', '', '일부 임시 데이터 정리에 실패했습니다. 잔류 데이터 정리 버튼을 확인해 주세요.'));
+                }
+                warnBox.replaceChildren(frag);
+                warnBox.classList.remove('hidden');
+            } else {
+                warnBox.replaceChildren();
+                warnBox.classList.add('hidden');
+            }
+        }
+
+        renderIntegrationTestLogs(run, stepResults);
+    }
+
+    function renderIntegrationTestLogs(run, stepResults) {
+        const logBox = document.getElementById('testLogBox');
+        const copyBtn = document.getElementById('testCopyLogBtn');
+        if (!logBox) return;
+
+        if (!stepResults || stepResults.length === 0) {
+            logBox.replaceChildren(createEl('div', 'test-log-empty', '시나리오 실행 로그를 기다리는 중입니다...'));
+            state.test.lastPlainLogs = '';
+            if (copyBtn) copyBtn.disabled = true;
+            return;
+        }
+
+        const frag = document.createDocumentFragment();
+        const plainLines = [
+            `[SubDNS 통합 테스트] runId=${run.runId || '-'} zone=${run.zone || '-'} status=${run.status || '-'}`
+        ];
+
+        stepResults.forEach(sr => {
+            const group = createEl('div', 'test-log-group');
+            const header = createEl('div', 'test-log-step-header');
+            header.appendChild(createEl('span', '', sr.title || `${String(sr.stepNumber).padStart(2, '0')}. 시나리오`));
+
+            const meta = createEl('span', 'test-log-step-meta');
+            const srVariant = sr.status === 'PASSED' ? 'admin-pill-ok'
+                : sr.status === 'RUNNING' ? 'admin-pill-warn'
+                    : (sr.status === 'FAILED' || sr.status === 'ERROR') ? 'admin-pill-danger' : 'admin-pill-muted';
+            const srText = sr.status === 'PASSED' ? '통과'
+                : sr.status === 'RUNNING' ? '실행 중'
+                    : (sr.status === 'FAILED' || sr.status === 'ERROR') ? '실패' : '대기';
+            meta.append(
+                createEl('span', '', `${sr.elapsedMs ?? 0}ms`),
+                createPill(srText, srVariant)
+            );
+            header.appendChild(meta);
+            group.appendChild(header);
+
+            plainLines.push(`\n## ${sr.title || sr.stepNumber} [${sr.status}] (${sr.elapsedMs ?? 0}ms)`);
+
+            const logs = Array.isArray(sr.logs) ? sr.logs : [];
+            if (logs.length === 0) {
+                const line = createEl('div', 'test-log-line');
+                line.appendChild(createEl('span', 'admin-muted-text', sr.status === 'RUNNING' ? '진행 중...' : '기록된 상세 로그 없음'));
+                group.appendChild(line);
+            } else {
+                logs.forEach(entry => {
+                    const line = createEl('div', 'test-log-line');
+                    const badge = createEl('span', entry.ok ? 'test-log-badge pass' : 'test-log-badge fail', entry.ok ? 'PASS' : 'FAIL');
+                    const msg = createEl('span', '', entry.message || '');
+                    line.append(badge, msg);
+                    group.appendChild(line);
+                    plainLines.push(`  [${entry.ok ? 'PASS' : 'FAIL'}] ${entry.message || ''}`);
+                });
+            }
+
+            frag.appendChild(group);
+        });
+
+        const footer = createEl(
+            'div',
+            'test-log-footer',
+            `총 ${run.totalChecks ?? 0}건 검증 · 성공 ${run.passedChecks ?? 0}건 · 실패 ${run.failedChecks ?? 0}건 · 소요 ${((Number(run.elapsedMs) || 0) / 1000).toFixed(2)}초`
+        );
+        frag.appendChild(footer);
+        logBox.replaceChildren(frag);
+
+        state.test.lastPlainLogs = plainLines.join('\n');
+        if (copyBtn) copyBtn.disabled = false;
+    }
+
+    async function copyIntegrationTestLogs() {
+        const text = state.test.lastPlainLogs;
+        if (!text) return;
+        try {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                await navigator.clipboard.writeText(text);
+            } else {
+                const ta = document.createElement('textarea');
+                ta.value = text;
+                ta.setAttribute('readonly', '');
+                ta.className = 'hidden';
+                document.body.appendChild(ta);
+                ta.select();
+                document.execCommand('copy');
+                document.body.removeChild(ta);
+            }
+            showToast('테스트 실행 로그를 클립보드에 복사했습니다.');
+        } catch (e) {
+            showToast('로그 복사에 실패했습니다.', true);
+        }
+    }
+
+    function resetIntegrationTestView() {
+        if (state.test.isRunning) {
+            showToast('실행 중에는 초기화할 수 없습니다.', true);
+            return;
+        }
+        clearTestPollTimer();
+        state.test.runId = null;
+        state.test.lastRun = null;
+        state.test.lastPlainLogs = '';
+
+        const statusEl = document.getElementById('testStatStatus');
+        if (statusEl) {
+            statusEl.textContent = '대기';
+            statusEl.className = 'admin-kpi-val';
+        }
+        const selectedZone = document.getElementById('testZoneSelect')?.value || '-';
+        setText('testStatusSub', `대상 존: ${selectedZone}`);
+        setText('testResultRatio', '0 / 0');
+        setText('testResultSub', '성공 0건 · 실패 0건');
+        setText('testResultMeta', '아직 실행된 테스트가 없습니다. 상단에서 시나리오를 선택하고 실행해 주세요.');
+
+        document.getElementById('testProgressWrap')?.classList.add('hidden');
+        const fill = document.getElementById('testProgressFill');
+        if (fill) fill.className = 'test-progress-fill admin-w-0';
+        setText('testProgressPct', '0%');
+
+        const warnBox = document.getElementById('testCleanupWarnBox');
+        if (warnBox) {
+            warnBox.replaceChildren();
+            warnBox.classList.add('hidden');
+        }
+
+        const logBox = document.getElementById('testLogBox');
+        if (logBox) {
+            logBox.replaceChildren(createEl('div', 'test-log-empty', '실행 버튼을 누르면 시나리오별 검증 로그가 여기에 표시됩니다.'));
+        }
+        const copyBtn = document.getElementById('testCopyLogBtn');
+        if (copyBtn) copyBtn.disabled = true;
+
+        state.test.steps.forEach(s => setStepBadgeState(s.stepNumber, 'PENDING'));
+    }
+
+    function promptCleanupOrphanTestUsers() {
+        const count = Number(state.test.meta?.orphanTestUserCount) || 0;
+        openWriteConfirmModal({
+            title: '잔류 임시 데이터 정리 확인',
+            danger: true,
+            summaryLines: [
+                `감지된 잔류 계정(test_provider): ${count}건`,
+                '해당 계정 및 소속 도메인·레코드를 모두 삭제합니다. (복구 불가)'
+            ],
+            confirmText: '잔류 데이터 정리',
+            onConfirm: async () => {
+                try {
+                    const res = await apiFetch('/admin/integration-tests/cleanup-orphans', {
+                        method: 'POST'
+                    });
+                    const found = Number(res?.foundUsers) || 0;
+                    const deleted = Number(res?.deletedUsers) || 0;
+                    const errs = Array.isArray(res?.errors) ? res.errors : [];
+                    if (errs.length > 0) {
+                        showToast(`잔류 계정 정리 부분 완료: ${deleted}/${found}건 삭제 (오류 ${errs.length}건)`, true);
+                    } else {
+                        showToast(`잔류 계정 정리 완료: ${deleted}/${found}건 삭제`);
+                    }
+                    loadStats();
+                    loadAuditLogs();
+                    await loadIntegrationTestMeta({ silentLoading: true });
+                } catch (e) {}
+            }
+        });
     }
 
     return {

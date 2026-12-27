@@ -48,6 +48,7 @@
             <button type="button" class="tab-btn" data-tab="sync">정합성 점검</button>
             <button type="button" class="tab-btn" data-tab="system">시스템 관리</button>
             <button type="button" class="tab-btn" data-tab="redis">Redis 관리</button>
+            <button type="button" class="tab-btn" data-tab="test">통합 테스트</button>
         </div>
 
         <!-- 탭 1: 통계 · 현황 -->
@@ -456,6 +457,112 @@
                 <div class="admin-actions">
                     <span id="redisCursorHint" class="admin-muted-text">행 클릭 시 상세 · MEMORY USAGE 조회</span>
                     <button type="button" class="admin-btn hidden" id="redisLoadMoreBtn">다음 키 더 불러오기 (SCAN)</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- 탭 8: 통합 테스트 (운영 환경 진단) -->
+        <div id="testTab" class="tab-content hidden">
+            <div class="admin-kpi-grid">
+                <div class="admin-kpi-card">
+                    <div class="admin-kpi-label">실행 상태</div>
+                    <div class="admin-kpi-val" id="testStatStatus">대기</div>
+                    <div class="admin-kpi-delta" id="testStatusSub">대상 존: -</div>
+                </div>
+                <div class="admin-kpi-card">
+                    <div class="admin-kpi-label">선택 시나리오</div>
+                    <div class="admin-kpi-val" id="testSelectedCount">0 / 0</div>
+                    <div class="admin-kpi-delta" id="testSelectedSub">시나리오 메타 로딩 중...</div>
+                </div>
+                <div class="admin-kpi-card">
+                    <div class="admin-kpi-label">검증 결과</div>
+                    <div class="admin-kpi-val" id="testResultRatio">0 / 0</div>
+                    <div class="admin-kpi-delta" id="testResultSub">성공 0건 · 실패 0건</div>
+                </div>
+            </div>
+
+            <!-- 잔류 test_provider 경고 배너 (orphanTestUserCount > 0일 때 표시) -->
+            <div id="testOrphanBar" class="test-orphan-bar hidden">
+                <span id="testOrphanText">이전 실행에서 정리되지 않은 임시 계정(test_provider)이 감지되었습니다.</span>
+                <button type="button" class="admin-btn admin-btn-danger" id="testCleanupOrphansBtn">잔류 데이터 정리</button>
+            </div>
+
+            <!-- 섹션 1: 시나리오 선택 및 실행 -->
+            <div class="admin-chart-box sys-section">
+                <div class="sys-header">
+                    <div>
+                        <div class="sys-header-title-row">
+                            <span class="admin-chart-title">DNS 서비스 통합 테스트</span>
+                            <span class="admin-pill">관리자 전용</span>
+                        </div>
+                        <div class="sys-header-sub">
+                            운영 환경에서도 PowerDNS·DB·Redis 연동을 검증합니다. 임시 계정(test_provider)은 종료 시 자동 삭제됩니다.
+                        </div>
+                    </div>
+                    <div class="sys-header-actions">
+                        <select id="testZoneSelect" class="test-zone-select" aria-label="테스트 대상 존">
+                            <option value="">존 불러오는 중...</option>
+                        </select>
+                        <button type="button" class="admin-btn" id="testSelectSafeBtn">안전 프리셋</button>
+                        <button type="button" class="admin-btn admin-btn-primary" id="testRunSelectedBtn">선택 항목 실행</button>
+                        <button type="button" class="admin-btn" id="testRunAllBtn">전체 실행</button>
+                    </div>
+                </div>
+
+                <div class="test-notice-bar">
+                    <span>
+                        <strong>주의:</strong> <strong>6번(스케줄러 통합 테스트)</strong>은 실제 만료·Pending 배치를 1회 실행합니다. 일반 점검 시 <strong>안전 프리셋(6번 제외)</strong> 사용을 권장합니다.
+                    </span>
+                </div>
+
+                <div class="admin-table-scroll">
+                    <table class="test-step-table" id="testStepTable">
+                        <thead>
+                            <tr>
+                                <th class="test-col-chk"><input type="checkbox" id="testCheckAll" aria-label="전체 선택"></th>
+                                <th class="test-col-num">#</th>
+                                <th>시나리오</th>
+                                <th class="col-desc">검증 내용</th>
+                                <th class="test-col-cat">구분</th>
+                                <th class="test-col-status">상태</th>
+                            </tr>
+                        </thead>
+                        <tbody id="testStepTableBody"></tbody>
+                    </table>
+                </div>
+
+                <div class="test-progress-wrap hidden" id="testProgressWrap">
+                    <div class="test-progress-head">
+                        <span id="testProgressLabel">테스트 실행 준비 중...</span>
+                        <span id="testProgressPct">0%</span>
+                    </div>
+                    <div class="test-progress-bar">
+                        <div class="test-progress-fill admin-w-0" id="testProgressFill"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 섹션 2: 실행 상세 로그 -->
+            <div class="admin-chart-box sys-section">
+                <div class="sys-header">
+                    <div>
+                        <div class="sys-header-title-row">
+                            <span class="admin-chart-title">실행 상세 로그</span>
+                        </div>
+                        <div class="sys-header-sub" id="testResultMeta">
+                            아직 실행된 테스트가 없습니다. 상단에서 시나리오를 선택하고 실행해 주세요.
+                        </div>
+                    </div>
+                    <div class="sys-header-actions">
+                        <button type="button" class="admin-btn" id="testCopyLogBtn" disabled>로그 복사</button>
+                        <button type="button" class="admin-btn" id="testResetBtn">초기화</button>
+                    </div>
+                </div>
+
+                <div id="testCleanupWarnBox" class="test-cleanup-warn hidden"></div>
+
+                <div class="test-log-box" id="testLogBox">
+                    <div class="test-log-empty">실행 버튼을 누르면 시나리오별 검증 로그가 여기에 표시됩니다.</div>
                 </div>
             </div>
         </div>

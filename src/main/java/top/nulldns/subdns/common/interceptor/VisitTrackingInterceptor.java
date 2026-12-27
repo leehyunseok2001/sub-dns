@@ -29,7 +29,7 @@ public class VisitTrackingInterceptor implements HandlerInterceptor {
     private static final Duration KEY_TTL = Duration.ofHours(25);
 
     private static final List<String> EXCLUDED_PREFIXES = List.of(
-            "/admin", "/api/", "/test", "/css/", "/js/", "/assets/", "/ObS/",
+            "/admin", "/api/", "/css/", "/js/", "/assets/", "/ObS/",
             "/error", "/oauth2/", "/login/oauth2/", "/logout"
     );
 

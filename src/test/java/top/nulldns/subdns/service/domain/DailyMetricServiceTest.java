@@ -114,6 +114,74 @@ class DailyMetricServiceTest {
     }
 
     @Test
+    @DisplayName("suppressForCurrentThread: 억제 블록 내부에서는 모든 일일 지표 누적을 생략하고 종료 후 복구한다")
+    void suppressForCurrentThread_SkipsAllIncrementsAndRestoresOnClose() throws Exception {
+        LocalDate date = LocalDate.of(2026, 12, 24);
+
+        try (AutoCloseable ignored = dailyMetricService.suppressForCurrentThread()) {
+            dailyMetricService.incrementVisit(date);
+            dailyMetricService.incrementNewUser(date);
+            dailyMetricService.incrementNewDomain(date);
+            dailyMetricService.incrementRecordChange(date);
+            dailyMetricService.incrementDeletedOrExpired(date);
+        }
+
+        verify(dailyMetricRepository, never()).saveAndFlush(any(DailyMetric.class));
+
+        given(dailyMetricRepository.findById(date)).willReturn(Optional.empty());
+        given(dailyMetricRepository.saveAndFlush(any(DailyMetric.class)))
+                .willAnswer(invocation -> invocation.getArgument(0));
+
+        dailyMetricService.incrementNewDomain(date);
+        verify(dailyMetricRepository, times(1)).saveAndFlush(any(DailyMetric.class));
+    }
+
+    @Test
+    @DisplayName("suppressForCurrentThread: 중첩 호출 및 예외 발생 시에도 깊이 카운터가 정확히 복구된다")
+    void suppressForCurrentThread_NestedAndExceptionSafe() {
+        LocalDate date = LocalDate.of(2026, 12, 24);
+
+        try (AutoCloseable outer = dailyMetricService.suppressForCurrentThread()) {
+            try (AutoCloseable inner = dailyMetricService.suppressForCurrentThread()) {
+                dailyMetricService.incrementNewUser(date);
+                throw new IllegalStateException("boom");
+            } catch (IllegalStateException ignored) {
+                // 내부 블록 종료 후에도 외부 블록이 유지되므로 여전히 억제 상태여야 함
+                dailyMetricService.incrementNewDomain(date);
+            }
+        } catch (Exception ignored) {
+            // no-op
+        }
+
+        verify(dailyMetricRepository, never()).saveAndFlush(any(DailyMetric.class));
+
+        given(dailyMetricRepository.findById(date)).willReturn(Optional.empty());
+        given(dailyMetricRepository.saveAndFlush(any(DailyMetric.class)))
+                .willAnswer(invocation -> invocation.getArgument(0));
+        dailyMetricService.incrementRecordChange(date);
+        verify(dailyMetricRepository, times(1)).saveAndFlush(any(DailyMetric.class));
+    }
+
+    @Test
+    @DisplayName("suppressForCurrentThread: 현재 스레드만 억제하고 다른 스레드의 지표 누적은 정상 동작한다")
+    void suppressForCurrentThread_DoesNotAffectOtherThreads() throws Exception {
+        LocalDate date = LocalDate.of(2026, 12, 24);
+        given(dailyMetricRepository.findById(date)).willReturn(Optional.empty());
+        given(dailyMetricRepository.saveAndFlush(any(DailyMetric.class)))
+                .willAnswer(invocation -> invocation.getArgument(0));
+
+        try (AutoCloseable ignored = dailyMetricService.suppressForCurrentThread()) {
+            dailyMetricService.incrementNewDomain(date);
+
+            Thread otherThread = new Thread(() -> dailyMetricService.incrementNewDomain(date));
+            otherThread.start();
+            otherThread.join(3000L);
+        }
+
+        verify(dailyMetricRepository, times(1)).saveAndFlush(any(DailyMetric.class));
+    }
+
+    @Test
     @DisplayName("buildOverview(daily): 최근 7일 시계열, 전일 대비 KPI 5종(UV 미포함), 존/레코드 분포를 반환한다")
     void buildOverview_Daily_ReturnsSevenDaySeriesKpisAndDistributions() {
         LocalDate today = LocalDate.of(2026, 12, 24);

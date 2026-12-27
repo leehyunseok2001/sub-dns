@@ -13,8 +13,10 @@ import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import top.nulldns.subdns.common.vo.DomainZone;
+import top.nulldns.subdns.dto.AdminIntegrationTestDto;
 import top.nulldns.subdns.dto.AdminSystemDto;
 import top.nulldns.subdns.dto.PDNSDto;
+import top.nulldns.subdns.service.facade.AdminIntegrationTestService;
 import top.nulldns.subdns.service.facade.AdminService;
 import top.nulldns.subdns.service.infra.MaintenanceModeService;
 import top.nulldns.subdns.service.infra.RedisBrowserAdminService;
@@ -54,6 +56,9 @@ class AdminRestControllerTest {
 
     @Mock
     private RedisBrowserAdminService redisBrowserAdminService;
+
+    @Mock
+    private AdminIntegrationTestService adminIntegrationTestService;
 
     @InjectMocks
     private AdminRestController adminRestController;
@@ -459,5 +464,102 @@ class AdminRestControllerTest {
                         .content("{\"key\":\"app:new\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.deleted").value(true));
+    }
+
+    @Test
+    @DisplayName("integration-tests: meta 조회(200), 비동기 실행 시작(202/400/405/409), 상태 폴링(200/404), 고아 정리(200+감사로그) 검증")
+    void integrationTestEndpoints_ContractAndExceptionHandling() throws Exception {
+        // 1) GET /admin/integration-tests/meta
+        given(adminIntegrationTestService.getMeta()).willReturn(
+                AdminIntegrationTestDto.MetaResponse.builder()
+                        .defaultZone("nulldns.top")
+                        .orphanTestUserCount(1L)
+                        .maintenanceEnabled(false)
+                        .activeRunId(null)
+                        .zones(List.of(AdminIntegrationTestDto.ZoneOption.builder()
+                                .name("nulldns.top").expiryConfigured(true).maxExpiryDate("2027-12-31").selectable(true).build()))
+                        .steps(List.of(AdminIntegrationTestDto.StepDefinition.builder()
+                                .stepNumber(1).code("USER_SIGNUP").name("테스트 사용자 등록").defaultChecked(true).safePreset(true).build()))
+                        .build()
+        );
+        mockMvc.perform(get("/admin/integration-tests/meta"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.defaultZone").value("nulldns.top"))
+                .andExpect(jsonPath("$.orphanTestUserCount").value(1))
+                .andExpect(jsonPath("$.steps[0].stepNumber").value(1));
+
+        // 2) POST /admin/integration-tests/runs -> 202 Accepted
+        MockHttpSession session = new MockHttpSession();
+        session.setAttribute("userId", 7L);
+        session.setAttribute("id", "rootAdmin");
+
+        AdminIntegrationTestDto.RunRequest validReq = AdminIntegrationTestDto.RunRequest.builder()
+                .zone("nulldns.top").steps(List.of(1, 2)).build();
+        given(adminIntegrationTestService.startRun(validReq, 7L, "rootAdmin (ID:7)")).willReturn(
+                AdminIntegrationTestDto.RunResult.builder()
+                        .runId("run-abc").zone("nulldns.top").status("RUNNING").progressPercent(0).build()
+        );
+        mockMvc.perform(post("/admin/integration-tests/runs")
+                        .session(session)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"zone\":\"nulldns.top\",\"steps\":[1,2]}"))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.runId").value("run-abc"))
+                .andExpect(jsonPath("$.status").value("RUNNING"));
+
+        // 3) GET /admin/integration-tests/runs -> 405 Method Not Allowed
+        mockMvc.perform(get("/admin/integration-tests/runs"))
+                .andExpect(status().isMethodNotAllowed());
+
+        // 4) 잘못된 요청 -> 400 Bad Request
+        AdminIntegrationTestDto.RunRequest badReq = AdminIntegrationTestDto.RunRequest.builder()
+                .zone("bad.top").steps(List.of()).build();
+        given(adminIntegrationTestService.startRun(badReq, 7L, "rootAdmin (ID:7)"))
+                .willThrow(new IllegalArgumentException("최소 1개 이상의 테스트 시나리오를 선택해야 합니다."));
+        mockMvc.perform(post("/admin/integration-tests/runs")
+                        .session(session)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"zone\":\"bad.top\",\"steps\":[]}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("최소 1개 이상의 테스트 시나리오를 선택해야 합니다."));
+
+        // 5) 락 경합 -> 409 Conflict
+        AdminIntegrationTestDto.RunRequest conflictReq = AdminIntegrationTestDto.RunRequest.builder()
+                .zone("nulldns.top").steps(List.of(10)).build();
+        given(adminIntegrationTestService.startRun(conflictReq, 7L, "rootAdmin (ID:7)"))
+                .willThrow(new ConcurrencyFailureException("이미 통합 테스트가 실행 중입니다."));
+        mockMvc.perform(post("/admin/integration-tests/runs")
+                        .session(session)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"zone\":\"nulldns.top\",\"steps\":[10]}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value("이미 통합 테스트가 실행 중입니다."));
+
+        // 6) GET /admin/integration-tests/runs/{runId} -> 200 OK & 404 Not Found
+        given(adminIntegrationTestService.getRunStatus("run-abc")).willReturn(
+                AdminIntegrationTestDto.RunResult.builder()
+                        .runId("run-abc").status("PASSED").progressPercent(100).build()
+        );
+        mockMvc.perform(get("/admin/integration-tests/runs/run-abc"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PASSED"))
+                .andExpect(jsonPath("$.progressPercent").value(100));
+
+        given(adminIntegrationTestService.getRunStatus("missing-run"))
+                .willThrow(new NoSuchElementException("해당 실행 이력을 찾을 수 없습니다: missing-run"));
+        mockMvc.perform(get("/admin/integration-tests/runs/missing-run"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.message").value("해당 실행 이력을 찾을 수 없습니다: missing-run"));
+
+        // 7) POST /admin/integration-tests/cleanup-orphans -> 200 OK + 감사 로그 기록
+        given(adminIntegrationTestService.cleanupOrphanTestUsers()).willReturn(
+                AdminIntegrationTestDto.OrphanCleanupResponse.builder()
+                        .foundUsers(2).deletedUsers(2).errors(List.of()).build()
+        );
+        mockMvc.perform(post("/admin/integration-tests/cleanup-orphans").session(session))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.foundUsers").value(2))
+                .andExpect(jsonPath("$.deletedUsers").value(2));
+        verify(adminAuditLogService).record(7L, "rootAdmin (ID:7)", "통합 테스트 잔류 정리", "test_provider", "대상 2건 중 2건 삭제");
     }
 }
