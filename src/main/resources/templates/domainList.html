@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="ko" xmlns:th="http://www.thymeleaf.org">
-<head th:replace="~{fragments/layout :: head('보유 도메인 관리', true)}">
+<head th:replace="~{fragments/layout :: head('보유 도메인 관리', true, '로그인 사용자가 등록한 서브도메인 목록과 만료일을 관리합니다.', '', true)}">
     <meta charset="UTF-8">
     <title>보유 도메인 관리</title>
     <link rel="stylesheet" href="../static/ObS/css/style.css" th:href="|${staticUrl}css/style.css|">
@@ -9,7 +9,7 @@
     <header th:replace="~{fragments/layout :: header}"></header>
 
     <main id="content" data-page="domain-list">
-        <h2>보유 도메인 목록</h2>
+        <h1 class="page-heading">보유 도메인 목록</h1>
         <div class="list" id="domainList">
             <!-- JS에 의해 채워짐 -->
         </div>

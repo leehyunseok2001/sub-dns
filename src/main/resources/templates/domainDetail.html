@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="ko" xmlns:th="http://www.thymeleaf.org">
-<head th:replace="~{fragments/layout :: head('도메인 상세 설정', true)}">
+<head th:replace="~{fragments/layout :: head('도메인 상세 설정', true, '서브도메인의 A, AAAA, CNAME, TXT DNS 레코드를 설정합니다.', '', true)}">
     <meta charset="UTF-8">
     <title>도메인 상세 설정</title>
     <link rel="stylesheet" href="../static/ObS/css/style.css" th:href="|${staticUrl}css/style.css|">
@@ -10,7 +10,7 @@
 
     <main id="content" data-page="domain-detail"
           th:attr="data-sub-domain=${subDomain},data-zone=${zone},data-is-new=${isNew}">
-        <h2 id="domainTitle" th:text="${isNew} ? |신규 도메인 등록 (${subDomain}.${zone})| : |도메인 상세 설정 (${subDomain}.${zone})|">도메인 상세</h2>
+        <h1 id="domainTitle" class="page-heading" th:text="${isNew} ? |신규 도메인 등록 (${subDomain}.${zone})| : |도메인 상세 설정 (${subDomain}.${zone})|">도메인 상세</h1>
         <div class="record-form-hint">
             사용할 레코드 타입을 체크하고 값을 입력하세요. 체크 해제된 레코드는 저장 시 삭제됩니다.<br>
             <strong>CNAME</strong>은 다른 타입(A, AAAA, TXT)과 함께 선택할 수 없습니다.
@@ -71,7 +71,7 @@
         <button type="button" class="btn-cancel" data-href="/domains">취소</button>
     </main>
 
-    <div th:replace="~{fragments/layout :: footer}"></div>
+    <footer th:replace="~{fragments/layout :: footer}"></footer>
     <div th:replace="~{fragments/layout :: scripts}"></div>
 </body>
 </html>

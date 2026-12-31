@@ -73,6 +73,22 @@ public class IndexController {
     }
 
     /**
+     * 이용 가이드 페이지 반환
+     */
+    @GetMapping("/guide")
+    public String guide() {
+        return "guide";
+    }
+
+    /**
+     * 자주 묻는 질문(FAQ) 페이지 반환
+     */
+    @GetMapping("/faq")
+    public String faq() {
+        return "faq";
+    }
+
+    /**
      * 이용약관 페이지 반환
      */
     @GetMapping("/terms")

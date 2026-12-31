@@ -23,7 +23,7 @@ public class WebConfig implements WebMvcConfigurer {
     public void addInterceptors(InterceptorRegistry registry) {
         registry.addInterceptor(bannedInterceptor)
                 .addPathPatterns("/**")
-                .excludePathPatterns("/banned", "/maintenance", "/health", "/login", "/run-login", "/signup", "/logout", "/error", "/css/**", "/js/**", "/assets/**", "/*.txt", "/*.xml", "/*.html", "/terms", "/privacy");
+                .excludePathPatterns("/banned", "/maintenance", "/health", "/login", "/run-login", "/signup", "/logout", "/error", "/css/**", "/js/**", "/assets/**", "/*.txt", "/*.xml", "/*.html", "/guide", "/faq", "/terms", "/privacy");
 
         registry.addInterceptor(adminInterceptor)
                 .addPathPatterns("/admin/**");

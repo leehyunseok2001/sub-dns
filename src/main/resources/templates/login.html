@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="ko" xmlns:th="http://www.thymeleaf.org">
-<head th:replace="~{fragments/layout :: head('로그인', false)}">
+<head th:replace="~{fragments/layout :: head('로그인', false, 'GitHub 또는 Google 소셜 로그인으로 NullDNS 무료 서브도메인 서비스를 이용하세요.', '/login', true)}">
     <meta charset="UTF-8">
     <title>로그인</title>
     <link rel="stylesheet" href="../static/ObS/css/style.css" th:href="|${staticUrl}css/style.css|">
@@ -9,11 +9,11 @@
     <header th:replace="~{fragments/layout :: header}"></header>
 
     <main id="content">
-        <h2>로그인</h2>
+        <h1 class="page-heading">로그인</h1>
         <div class="login-info">
             <p>소셜 로그인을 통해 모든 기능을 이용할 수 있습니다.</p>
             <p>가입되지 않은 소셜 계정일 경우 회원가입 페이지로 전환됩니다.</p>
-            <p>오로직 소셜 로그인 플랫폼 명칭과 고유번호만 저장합니다.</p>
+            <p>오직 소셜 로그인 플랫폼 명칭과 고유번호만 저장합니다.</p>
         </div>
 
         <div class="login-btn-group">
@@ -31,7 +31,7 @@
 
     </main>
 
-    <div th:replace="~{fragments/layout :: footer}"></div>
+    <footer th:replace="~{fragments/layout :: footer}"></footer>
     <div th:replace="~{fragments/layout :: scripts}"></div>
 </body>
 </html>
