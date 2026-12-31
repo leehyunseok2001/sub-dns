@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="ko" xmlns:th="http://www.thymeleaf.org">
-<head th:replace="~{fragments/layout :: head('서비스 점검 안내', false)}">
+<head th:replace="~{fragments/layout :: head('서비스 점검 안내', false, 'NullDNS 시스템 점검 안내 페이지입니다.', '', true)}">
     <meta charset="UTF-8">
     <title>서비스 점검 안내</title>
     <link rel="stylesheet" href="../static/ObS/css/style.css" th:href="|${staticUrl}css/style.css?v=${appVersion}|">
@@ -11,7 +11,7 @@
     <main id="content" class="maintenance-main">
         <div class="maintenance-container">
             <span class="maintenance-badge">SYSTEM MAINTENANCE</span>
-            <h2 class="maintenance-title">서비스 점검 중입니다</h2>
+            <h1 class="maintenance-title">서비스 점검 중입니다</h1>
 
             <div class="maintenance-alert" th:if="${loginDenied}">
                 현재 시스템 점검 중으로 <strong>관리자 계정만</strong> 로그인할 수 있습니다.

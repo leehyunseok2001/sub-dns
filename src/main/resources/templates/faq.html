@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/layout :: head('자주 묻는 질문 (FAQ)', true, 'NullDNS 무료 서브도메인 비용, 등록 개수(최대 10개), 6개월 만료 및 연장 방법, CNAME 규칙, HTTPS 인증서 발급 등 자주 묻는 질문을 확인하세요.', '/faq', false)}">
+    <meta charset="UTF-8">
+    <title>자주 묻는 질문 (FAQ)</title>
+    <link rel="stylesheet" href="../static/ObS/css/style.css" th:href="|${staticUrl}css/style.css|">
+</head>
+<body>
+    <header th:replace="~{fragments/layout :: header}"></header>
+
+    <main id="content">
+        <h1 class="page-heading">자주 묻는 질문 (FAQ)</h1>
+        <p class="guide-intro">무료 서브도메인 등록, DNS 레코드 관리, 만료 갱신과 관련해 자주 묻는 질문을 모았습니다.</p>
+
+        <div class="faq-list">
+            <details class="faq-item" open>
+                <summary>NullDNS 서브도메인은 정말 완전 무료인가요?</summary>
+                <div class="faq-answer">
+                    네. 결제 수단이나 신용카드 등록 없이 GitHub 또는 Google 계정으로 로그인해 <strong>계정당 최대 10개</strong>의 서브도메인을 무료로 등록하고 관리할 수 있습니다.
+                </div>
+            </details>
+
+            <details class="faq-item" open>
+                <summary>도메인 유효기간과 만료 연장(갱신)은 어떻게 되나요?</summary>
+                <div class="faq-answer">
+                    등록한 서브도메인은 <strong>등록일로부터 6개월</strong>간 유지됩니다. 만료일이 1달 남은 시점부터 <a href="/domains">도메인 관리</a> 화면에서 만료일을 클릭해 무료로 연장할 수 있으며, 미갱신 만료 도메인은 배치 스케줄러를 통해 자동 회수됩니다.
+                </div>
+            </details>
+
+            <details class="faq-item">
+                <summary>어떤 DNS 레코드 타입을 지원하나요?</summary>
+                <div class="faq-answer">
+                    <code>A</code>(IPv4), <code>AAAA</code>(IPv6), <code>CNAME</code>(도메인 별칭), <code>TXT</code>(소유권 확인·텍스트) 4종을 지원합니다.
+                    단, DNS 표준 규격에 따라 <code>CNAME</code>은 다른 타입과 동시에 설정할 수 없습니다. 자세한 예시는 <a href="/guide">이용 가이드</a>를 참고하세요.
+                </div>
+            </details>
+
+            <details class="faq-item">
+                <summary>무료 SSL/HTTPS(Let's Encrypt) 인증서 발급이 가능한가요?</summary>
+                <div class="faq-answer">
+                    네. 발급받은 서브도메인의 <code>A</code> 또는 <code>AAAA</code> 레코드를 본인 서버(Nginx, Caddy, Apache 등)에 연결한 뒤 Certbot 등을 통해 Let's Encrypt 무료 SSL 인증서를 직접 발급받아 적용할 수 있습니다.
+                </div>
+            </details>
+
+            <details class="faq-item">
+                <summary>DNS 레코드 수정 후 적용까지 얼마나 걸리나요?</summary>
+                <div class="faq-answer">
+                    저장 시 주 PowerDNS 서버에 즉시 반영되며, 보조 DNS 서버로 실시간 NOTIFY 동기화가 진행됩니다. 신규 등록은 보통 수십 초~수 분 내에 조회 가능하며, 기존 레코드 수정은 로컬 DNS 캐시(기본 TTL 3600초)에 따라 반영 시간이 달라질 수 있습니다.
+                </div>
+            </details>
+
+            <details class="faq-item">
+                <summary>소셜 로그인 시 어떤 개인정보를 수집하나요?</summary>
+                <div class="faq-answer">
+                    이메일, 이름, 비밀번호는 저장하지 않으며 오직 <strong>소셜 로그인 플랫폼 명칭과 고유 식별자 ID</strong>만 저장합니다. 자세한 내용은 <a href="/privacy">개인정보처리방침</a>에서 확인할 수 있습니다.
+                </div>
+            </details>
+        </div>
+
+        <div class="guide-cta">
+            <p>원하는 서브도메인이 비어 있는지 확인해 보세요.</p>
+            <a href="/">도메인 검색하기</a>
+        </div>
+    </main>
+
+    <footer th:replace="~{fragments/layout :: footer}"></footer>
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "FAQPage",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "NullDNS 서브도메인은 정말 완전 무료인가요?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "네, 결제 수단이나 신용카드 등록 없이 계정당 최대 10개의 서브도메인을 무료로 등록하고 관리할 수 있습니다."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "도메인 유효기간과 만료 연장(갱신)은 어떻게 되나요?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "각 서브도메인은 등록일로부터 6개월간 유지되며, 만료일이 1달 남은 시점부터 도메인 관리 화면에서 무료로 연장할 수 있습니다."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "어떤 DNS 레코드 타입을 지원하나요?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "A(IPv4), AAAA(IPv6), CNAME(도메인 별칭), TXT(소유권 확인·텍스트) 4종을 지원하며, CNAME은 다른 레코드와 함께 설정할 수 없습니다."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "무료 SSL/HTTPS(Let's Encrypt) 인증서 발급이 가능한가요?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "네, 서브도메인을 본인 서버(Nginx, Caddy, Apache 등)에 연결한 뒤 Certbot 등을 통해 Let's Encrypt 무료 SSL 인증서를 직접 발급받아 적용할 수 있습니다."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "DNS 레코드 수정 후 적용까지 얼마나 걸리나요?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "저장 시 주 PowerDNS 서버에 즉시 반영되고 보조 DNS 서버로 NOTIFY 동기화됩니다. 신규 등록은 수십 초~수 분 내에 조회 가능하며 기존 레코드 수정은 TTL(기본 3600초)에 따라 반영됩니다."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "소셜 로그인 시 어떤 개인정보를 수집하나요?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "이메일, 이름, 비밀번호는 저장하지 않으며 오직 소셜 로그인 플랫폼 명칭과 고유 식별자 ID만 저장합니다."
+          }
+        }
+      ]
+    }
+    </script>
+    <div th:replace="~{fragments/layout :: scripts}"></div>
+</body>
+</html>

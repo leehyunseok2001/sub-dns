@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="ko" xmlns:th="http://www.thymeleaf.org">
-<head th:replace="~{fragments/layout :: head('계정 영구 정지 안내', false)}">
+<head th:replace="~{fragments/layout :: head('계정 영구 정지 안내', false, '서비스 운영 정책 위반으로 이용이 제한된 계정 안내 페이지입니다.', '', true)}">
     <meta charset="UTF-8">
     <title>계정 영구 정지 안내</title>
     <link rel="stylesheet" href="../static/ObS/css/style.css" th:href="|${staticUrl}css/style.css|">
@@ -10,7 +10,7 @@
 
     <main id="content">
         <div class="banned-container">
-            <h2 class="banned-title">계정 영구 정지 통보</h2>
+            <h1 class="banned-title">계정 영구 정지 통보</h1>
 
             <p class="msg banned-msg">
                 귀하의 계정은 서비스 운영 정책 위반으로 인해<br>
@@ -25,7 +25,7 @@
         </div>
     </main>
 
-    <div th:replace="~{fragments/layout :: footer}"></div>
+    <footer th:replace="~{fragments/layout :: footer}"></footer>
     <div th:replace="~{fragments/layout :: scripts}"></div>
 </body>
 </html>

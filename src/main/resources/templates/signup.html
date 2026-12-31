@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="ko" xmlns:th="http://www.thymeleaf.org">
-<head th:replace="~{fragments/layout :: head('회원가입', false)}">
+<head th:replace="~{fragments/layout :: head('회원가입', false, 'NullDNS 소셜 계정 신규 회원가입 페이지입니다.', '', true)}">
     <meta charset="UTF-8">
     <title>회원가입</title>
     <link rel="stylesheet" href="../static/ObS/css/style.css" th:href="|${staticUrl}css/style.css|">
@@ -9,7 +9,7 @@
     <header th:replace="~{fragments/layout :: header}"></header>
 
     <main id="content">
-        <h2>회원가입 안내</h2>
+        <h1 class="page-heading">회원가입 안내</h1>
         <div class="signup-info signup-info-box">
             <p class="text-danger-bold">미가입된 계정입니다.</p>
             <p>현재 로그인 시도한 소셜 : <strong th:text="${provider}">구글</strong></p>
@@ -33,7 +33,7 @@
         </form>
     </main>
 
-    <div th:replace="~{fragments/layout :: footer}"></div>
+    <footer th:replace="~{fragments/layout :: footer}"></footer>
     <div th:replace="~{fragments/layout :: scripts}"></div>
 </body>
 </html>

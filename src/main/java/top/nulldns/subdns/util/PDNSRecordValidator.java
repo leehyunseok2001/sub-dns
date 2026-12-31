@@ -76,13 +76,13 @@ public class PDNSRecordValidator {
 
     /**
      * 레코드 타입별 값 유효성 검증
-     * @param isAdmin true면 CNAME 대상 검증 생략
+     * @param isAdmin true면 CNAME 차단 대상(블랙리스트) 검사만 생략하고 도메인 형식은 그대로 검증
      */
     public static boolean validate(RecordType type, String content, boolean isAdmin) {
         return switch (type) {
             case A -> isIPv4(content);
             case AAAA -> isIPv6(content);
-            case CNAME -> isAdmin || isValidDomainName(content);
+            case CNAME -> isAdmin ? isValidDomainSyntax(content) : isValidDomainName(content);
             case TXT -> isValidTxt(content);
         };
     }
@@ -112,18 +112,25 @@ public class PDNSRecordValidator {
     }
 
     /**
-     * CNAME 대상 도메인 형식 및 차단 호스트 여부 검증
+     * CNAME 대상 도메인 문법 형식 검증 (길이 1~253, 최소 2라벨, 슬래시·스킴·공백 불가)
      */
-    public static boolean isValidDomainName(String content) {
+    public static boolean isValidDomainSyntax(String content) {
         String normalized = content.endsWith(".") ? content.substring(0, content.length() - 1) : content;
         if (normalized.isEmpty() || normalized.length() > 253) {
             return false;
         }
+        return DOMAIN_PATTERN.matcher(normalized).matches();
+    }
 
-        if (!DOMAIN_PATTERN.matcher(normalized).matches()) {
+    /**
+     * CNAME 대상 도메인 형식 및 차단 호스트 여부 검증
+     */
+    public static boolean isValidDomainName(String content) {
+        if (!isValidDomainSyntax(content)) {
             return false;
         }
 
+        String normalized = content.endsWith(".") ? content.substring(0, content.length() - 1) : content;
         String lowerContent = normalized.toLowerCase();
         for (String blocked : BLOCKED_CNAME_TARGETS) {
             if (lowerContent.equals(blocked) || lowerContent.endsWith("." + blocked)) {

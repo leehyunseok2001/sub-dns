@@ -201,4 +201,32 @@ class PDNSRecordValidatorTest {
         assertThat(PDNSRecordValidator.isValidDomainName("github.io")).isFalse();
         assertThat(PDNSRecordValidator.isValidDomainName("app.github.io.")).isFalse();
     }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "github.com/leehyunseok2001",
+            "https://github.com/leehyunseok2001",
+            "http://example.com",
+            "example.com/path",
+            "invalid domain.com",
+            "localhost",
+            "-bad.example.com",
+            ""
+    })
+    @DisplayName("관리자라도 슬래시·스킴·공백 등 도메인 문법에 어긋나는 CNAME 값은 차단되어야 한다")
+    void validate_AdminStillRejectsInvalidCnameSyntax(String invalidCname) {
+        assertThat(PDNSRecordValidator.validate(RecordType.CNAME, invalidCname, true)).isFalse();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "leehyunseok2001.github.io",
+            "leehyunseok2001.github.io.",
+            "sub.pages.dev",
+            "mycustomdomain.com"
+    })
+    @DisplayName("관리자는 유효한 도메인 형식이라면 차단 대상 호스트(github.io 등) CNAME도 등록할 수 있다")
+    void validate_AdminAllowsValidSyntaxEvenForBlockedTargets(String validCname) {
+        assertThat(PDNSRecordValidator.validate(RecordType.CNAME, validCname, true)).isTrue();
+    }
 }
