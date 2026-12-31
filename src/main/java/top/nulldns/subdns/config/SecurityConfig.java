@@ -43,13 +43,20 @@ public class SecurityConfig {
         
         http
                 .requestCache(cache -> cache.requestCache(new NullRequestCache()))
+                // 사용자 발급 서브도메인(*.nulldns.top)에 HTTPS가 강제 전파되지 않도록 includeSubDomains 비활성화
+                .headers(headers -> headers
+                        .httpStrictTransportSecurity(hsts -> hsts
+                                .includeSubDomains(false)
+                                .maxAgeInSeconds(31536000)
+                        )
+                )
                 .csrf(csrf -> csrf
                         .csrfTokenRepository(CookieCsrfTokenRepository.withHttpOnlyFalse())
                         .csrfTokenRequestHandler(requestHandler)
                 )
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(PathRequest.toStaticResources().atCommonLocations()).permitAll()
-                        .requestMatchers("/", "/login", "/banned", "/maintenance", "/health", "/terms", "/privacy", "/error").permitAll()
+                        .requestMatchers("/", "/login", "/banned", "/maintenance", "/health", "/guide", "/faq", "/terms", "/privacy", "/error").permitAll()
                         .requestMatchers("/api/available-domains/**", "/api/me").permitAll()
                         .requestMatchers("/robots.txt", "/sitemap.xml", "/ads.txt").permitAll()
                         .requestMatchers("/naver114d2366f4787248382a17a44f17b76b.html", "/naver114d2366f4787248382a17a44f17b76b").permitAll()

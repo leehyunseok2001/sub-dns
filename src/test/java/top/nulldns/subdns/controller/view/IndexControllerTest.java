@@ -69,4 +69,20 @@ class IndexControllerTest {
                 .andExpect(model().attribute("maintenanceExpectedEnd", "2026-12-27 04:00 (KST)"))
                 .andExpect(model().attribute("loginDenied", true));
     }
+
+    @Test
+    @DisplayName("GET /guide와 GET /faq는 각각 guide, faq 뷰를 200 OK로 반환한다")
+    void guideAndFaq_ReturnExpectedViews() throws Exception {
+        MockMvc mockMvc = MockMvcBuilders.standaloneSetup(new IndexController(maintenanceModeService))
+                .setViewResolvers(new InternalResourceViewResolver("/templates/", ".html"))
+                .build();
+
+        mockMvc.perform(get("/guide"))
+                .andExpect(status().isOk())
+                .andExpect(view().name("guide"));
+
+        mockMvc.perform(get("/faq"))
+                .andExpect(status().isOk())
+                .andExpect(view().name("faq"));
+    }
 }

@@ -1,4 +1,13 @@
 User-agent: *
 Allow: /
+Disallow: /admin
+Disallow: /api/
+Disallow: /domains
+Disallow: /oauth2/
+Disallow: /run-login
+Disallow: /signup
+Disallow: /logout
+Disallow: /health
+Disallow: /error
 
 Sitemap: https://nulldns.top/sitemap.xml

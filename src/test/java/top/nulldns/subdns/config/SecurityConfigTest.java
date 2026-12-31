@@ -17,6 +17,8 @@ import org.springframework.security.oauth2.client.registration.ClientRegistratio
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.context.support.AnnotationConfigWebApplicationContext;
 import org.springframework.web.servlet.config.annotation.EnableWebMvc;
 import top.nulldns.subdns.service.domain.CheckAdminService;
@@ -157,6 +159,72 @@ class SecurityConfigTest {
                     .andExpect(status().isServiceUnavailable())
                     .andReturn();
             assertThat(apiResult.getRequest().getSession(false)).isNull();
+        }
+    }
+
+    @Test
+    @DisplayName("HTTPS 요청 시 HSTS 헤더는 nulldns.top 본체에만 적용되고 includeSubDomains는 포함하지 않는다")
+    void httpsRequest_SetsHstsWithoutIncludeSubDomains() throws Exception {
+        try (AnnotationConfigWebApplicationContext context = new AnnotationConfigWebApplicationContext()) {
+            context.setServletContext(new MockServletContext());
+            context.register(MinimalSecurityTestConfig.class, SecurityConfig.class, DummyPublicRoutesController.class);
+            context.refresh();
+
+            MockMvc mockMvc = MockMvcBuilders.webAppContextSetup(context)
+                    .apply(springSecurity())
+                    .build();
+
+            MvcResult result = mockMvc.perform(get("/").secure(true).accept(MediaType.TEXT_HTML))
+                    .andExpect(status().isOk())
+                    .andReturn();
+
+            String hsts = result.getResponse().getHeader("Strict-Transport-Security");
+            assertThat(hsts)
+                    .isNotNull()
+                    .contains("max-age=31536000")
+                    .doesNotContainIgnoringCase("includeSubDomains");
+        }
+    }
+
+    @Test
+    @DisplayName("비로그인 사용자도 공개 SEO 페이지(/guide, /faq)에 세션 생성 없이 접근할 수 있다")
+    void anonymousUser_CanAccessGuideAndFaqWithoutSession() throws Exception {
+        try (AnnotationConfigWebApplicationContext context = new AnnotationConfigWebApplicationContext()) {
+            context.setServletContext(new MockServletContext());
+            context.register(MinimalSecurityTestConfig.class, SecurityConfig.class, DummyPublicRoutesController.class);
+            context.refresh();
+
+            MockMvc mockMvc = MockMvcBuilders.webAppContextSetup(context)
+                    .apply(springSecurity())
+                    .build();
+
+            MvcResult guideResult = mockMvc.perform(get("/guide").accept(MediaType.TEXT_HTML))
+                    .andExpect(status().isOk())
+                    .andReturn();
+            assertThat(guideResult.getRequest().getSession(false)).isNull();
+
+            MvcResult faqResult = mockMvc.perform(get("/faq").accept(MediaType.TEXT_HTML))
+                    .andExpect(status().isOk())
+                    .andReturn();
+            assertThat(faqResult.getRequest().getSession(false)).isNull();
+        }
+    }
+
+    @RestController
+    static class DummyPublicRoutesController {
+        @GetMapping("/")
+        String home() {
+            return "home";
+        }
+
+        @GetMapping("/guide")
+        String guide() {
+            return "guide";
+        }
+
+        @GetMapping("/faq")
+        String faq() {
+            return "faq";
         }
     }
 
